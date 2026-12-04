@@ -118,6 +118,10 @@ func recordFromMap(m map[string]any, codec Codec) (FlowRecord, error) {
 	if err != nil {
 		return FlowRecord{}, fmt.Errorf("decode flow payload: %w", err)
 	}
+	reference, err := payloadReference(m)
+	if err != nil {
+		return FlowRecord{}, err
+	}
 	values, err := decodeMap(codec, m["values"])
 	if err != nil {
 		return FlowRecord{}, err
@@ -191,6 +195,9 @@ func recordFromMap(m map[string]any, codec Codec) (FlowRecord, error) {
 		State:            state,
 		PartitionKey:     partitionKey,
 		Payload:          payload,
+		PayloadRef:       reference.ref,
+		PayloadSize:      reference.size,
+		PayloadOmitted:   reference.omitted,
 		Error:            flowError,
 		FailureReason:    failureReason,
 		MaxActiveMS:      maxActiveMS,

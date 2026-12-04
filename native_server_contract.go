@@ -65,7 +65,9 @@ func defaultNativeHelloContract(configuredMaxResponseBytes int) nativeHelloContr
 }
 
 func constrainNativeContractForAuthentication(contract nativeHelloContract, authenticated bool) nativeHelloContract {
-	if !authenticated && (contract.maxRequestFrameBytes <= 0 || contract.maxRequestFrameBytes > nativeUnauthenticatedFrameBytes) {
+	// The server limits frames before AUTH only when it requires AUTH; a
+	// server without it takes its advertised frames from every session.
+	if contract.authRequired && !authenticated && (contract.maxRequestFrameBytes <= 0 || contract.maxRequestFrameBytes > nativeUnauthenticatedFrameBytes) {
 		contract.maxRequestFrameBytes = nativeUnauthenticatedFrameBytes
 	}
 	return contract

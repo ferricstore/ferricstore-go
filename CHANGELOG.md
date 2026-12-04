@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Queue workers and workflow handlers got a nil payload above 64 KiB: a claim
+  returns such payloads as a reference, and the SDK never read it. `ClaimDue`
+  and `Reclaim` now read every omitted payload in one `FLOW.VALUE.MGET` per
+  batch, so `job.Payload` and `WorkflowContext.Payload()` are whole; a claim
+  that sets `PayloadMaxBytes` keeps its limit. `StartAndClaim` gives back the
+  payload its caller sent.
+- `FlowRecord.PayloadRef`, `PayloadSize` and `PayloadOmitted` report where a
+  payload left out of a read is and how big it is.
+- A client without credentials could not send a request above 64 KiB, so it
+  could not create a Flow with a payload that large, even on a server that does
+  not require `AUTH`. The client now limits requests before `AUTH` only when
+  the server requires it, as the server does.
+- `examples/large_payloads` and a README section on large payloads.
+
 ## 0.14.1 - 2026-11-14
 
 - Over HTTP, `SpawnChildren` and `WaitForChildren` send `FLOW.SPAWN_CHILDREN`

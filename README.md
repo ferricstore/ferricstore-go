@@ -242,6 +242,42 @@ stats, err := handle.Join()
 
 Use `ErrorPolicyRetry` for transient errors, `ErrorPolicyFail` for permanent business failures, and `ErrorPolicyReturn` when your app wants to handle the error and leave the job lease semantics explicit.
 
+## Large Payloads
+
+Payloads up to the request limit work like small ones. Reads return a payload
+inline up to 64 KiB and the server keeps larger ones on disk; a claim fetches
+those by reference in one extra request per batch, so queue workers and
+workflow handlers always get the whole payload:
+
+```go
+docs := ferricstore.NewQueueClient(client).Queue("index-documents")
+
+// About 500 KB of text.
+_, err := docs.Enqueue(ctx, "doc-1", map[string]any{"name": "handbook.txt", "body": handbookText}, ferricstore.CreateOptions{})
+
+worker := docs.Worker("indexer-1", func(ctx context.Context, job ferricstore.FlowRecord) error {
+	doc := job.Payload.(map[string]any) // the whole document
+	fmt.Println(len(strings.Fields(doc["body"].(string))))
+	return nil
+}, ferricstore.WorkerOptions{BatchSize: 10})
+```
+
+Outside a worker, a read names a large payload's reference in `PayloadRef`
+(with `PayloadSize` and `PayloadOmitted` when the read asked for the payload),
+and `ValueMGet` reads it:
+
+```go
+record, err := client.Get(ctx, "doc-1", "", nil)
+if record.Payload == nil && record.PayloadRef != "" {
+	values, err := client.ValueMGet(ctx, []string{record.PayloadRef}, ferricstore.Int64(16<<20))
+}
+```
+
+A claim that sets `PayloadMaxBytes` keeps its limit, and larger payloads stay
+omitted. Keep data beyond the request limit in object storage and pass a
+reference. [examples/large_payloads](examples/large_payloads/main.go) is the
+complete program: a queue, a two-state workflow and a read by reference.
+
 ## State Workflow
 
 FerricFlow models workflows as explicit states and transitions.
@@ -798,6 +834,7 @@ mise exec -- go run ./examples/fanout
 mise exec -- go run ./examples/signals
 mise exec -- go run ./examples/value_refs
 mise exec -- go run ./examples/kv_store
+mise exec -- go run ./examples/large_payloads
 ```
 
 ## Benchmark

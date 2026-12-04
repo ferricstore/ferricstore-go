@@ -1,11 +1,21 @@
 package ferricstore
 
 type FlowRecord struct {
-	ID               string
-	Type             string
-	State            string
-	PartitionKey     string
-	Payload          any
+	ID           string
+	Type         string
+	State        string
+	PartitionKey string
+	Payload      any
+	// PayloadRef names where the payload is, for ValueMGet. Reads report it
+	// beside a payload too large to return inline.
+	PayloadRef string
+	// PayloadSize is the payload's size in bytes, when the read reported it.
+	PayloadSize int64
+	// PayloadOmitted is true when the payload exceeded the read's inline limit
+	// (64 KiB, or its PayloadMaxBytes) and the record carries PayloadRef
+	// instead. Claims and StartAndClaim fill such payloads themselves unless
+	// the caller set PayloadMaxBytes.
+	PayloadOmitted   bool
 	Error            any
 	FailureReason    string
 	MaxActiveMS      int64
