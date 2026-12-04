@@ -234,17 +234,29 @@ func TestV080ChunkAssemblyUsesFullIdentityAndAggregateLimit(t *testing.T) {
 
 func TestV080UnauthenticatedSessionKeeps64KiBRequestLimit(t *testing.T) {
 	contract := constrainNativeContractForAuthentication(
-		nativeHelloContract{maxRequestFrameBytes: 4 * 1024 * 1024}, false,
+		nativeHelloContract{maxRequestFrameBytes: 4 * 1024 * 1024, authRequired: true}, false,
 	)
 	if contract.maxRequestFrameBytes != nativeUnauthenticatedFrameBytes {
 		t.Fatalf("unauthenticated request limit = %d, want %d", contract.maxRequestFrameBytes, nativeUnauthenticatedFrameBytes)
 	}
 
 	authenticated := constrainNativeContractForAuthentication(
-		nativeHelloContract{maxRequestFrameBytes: 4 * 1024 * 1024}, true,
+		nativeHelloContract{maxRequestFrameBytes: 4 * 1024 * 1024, authRequired: true}, true,
 	)
 	if authenticated.maxRequestFrameBytes != 4*1024*1024 {
 		t.Fatalf("authenticated request limit = %d", authenticated.maxRequestFrameBytes)
+	}
+}
+
+// A server that does not require AUTH takes its advertised frames from every
+// session (the server limits frames before AUTH only when it requires AUTH),
+// so a payload above 64 KiB goes through without credentials.
+func TestV080ServerWithoutAuthKeepsItsAdvertisedRequestLimit(t *testing.T) {
+	contract := constrainNativeContractForAuthentication(
+		nativeHelloContract{maxRequestFrameBytes: 4 * 1024 * 1024}, false,
+	)
+	if contract.maxRequestFrameBytes != 4*1024*1024 {
+		t.Fatalf("request limit without AUTH required = %d, want %d", contract.maxRequestFrameBytes, 4*1024*1024)
 	}
 }
 

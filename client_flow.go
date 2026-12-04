@@ -254,7 +254,12 @@ func (c *Client) StartAndClaim(ctx context.Context, opt StartAndClaimOptions) (*
 		return nil, err
 	}
 	record, err := recordOrNil(value, c.codec)
-	return c.recordOrGet(ctx, record, err, opt.ID, opt.PartitionKey)
+	record, err = c.recordOrGet(ctx, record, err, opt.ID, opt.PartitionKey)
+	// The caller sent the payload: a record that left it out gets it back.
+	if record != nil && record.PayloadOmitted && record.Payload == nil && opt.Payload != nil {
+		record.Payload = opt.Payload
+	}
+	return record, err
 }
 
 func (c *Client) ClaimDue(ctx context.Context, opt ClaimDueOptions) ([]FlowRecord, error) {
@@ -265,7 +270,11 @@ func (c *Client) ClaimDue(ctx context.Context, opt ClaimDueOptions) ([]FlowRecor
 	if err := validateFlowResponseLimit("FLOW.CLAIM_DUE", value, opt.Limit); err != nil {
 		return nil, err
 	}
-	return recordsFromNative(value, c.codec)
+	records, err := recordsFromNative(value, c.codec)
+	if err != nil {
+		return nil, err
+	}
+	return records, c.hydrateOmittedPayloads(ctx, records, opt.Payload, opt.PayloadMaxBytes)
 }
 
 func (c *Client) ClaimJobs(ctx context.Context, opt ClaimDueOptions) ([]ClaimedItem, error) {
@@ -348,7 +357,11 @@ func (c *Client) Reclaim(ctx context.Context, opt ReclaimOptions) ([]FlowRecord,
 	if err := validateFlowResponseLimit("FLOW.RECLAIM", value, opt.Limit); err != nil {
 		return nil, err
 	}
-	return recordsFromNative(value, c.codec)
+	records, err := recordsFromNative(value, c.codec)
+	if err != nil {
+		return nil, err
+	}
+	return records, c.hydrateOmittedPayloads(ctx, records, opt.Payload, opt.PayloadMaxBytes)
 }
 
 func (c *Client) ReclaimJobs(ctx context.Context, opt ReclaimOptions) ([]ClaimedItem, error) {
