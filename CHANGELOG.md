@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.15.0 - 2026-12-04
+
 - Queue workers and workflow handlers got a nil payload above 64 KiB: a claim
   returns such payloads as a reference, and the SDK never read it. `ClaimDue`
   and `Reclaim` now read every omitted payload in one `FLOW.VALUE.MGET` per
