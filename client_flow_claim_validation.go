@@ -30,6 +30,12 @@ func validateClaimDueOptions(opt ClaimDueOptions) error {
 	if opt.ReclaimRatio != nil && (*opt.ReclaimRatio < 0 || *opt.ReclaimRatio > 100) {
 		return errors.New("flow reclaim ratio must be between 0 and 100")
 	}
+	if (opt.ForkGroup == "") != (opt.ForkArm == "") {
+		return errors.New("flow fork claims set ForkGroup and ForkArm together")
+	}
+	if opt.ForkGroup != "" && (opt.PartitionKey != "" || len(opt.PartitionKeys) > 0) {
+		return errors.New("flow fork claims take the fork group's partition; drop the partition")
+	}
 	return validateFlowStateFilters(opt.States)
 }
 

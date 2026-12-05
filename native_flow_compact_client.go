@@ -183,6 +183,7 @@ func createManyCompactEligible(opt CreateManyOptions) bool {
 
 func claimDueCompactEligible(opt ClaimDueOptions) bool {
 	return opt.JobOnly &&
+		opt.ForkGroup == "" &&
 		opt.NowMS == 0 &&
 		len(opt.States) == 0 &&
 		opt.Payload == nil &&
