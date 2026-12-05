@@ -346,6 +346,8 @@ func (c *Client) claimDue(ctx context.Context, opt ClaimDueOptions) (any, error)
 	appendValueReturn(&args, opt.Values)
 	appendBoolPtr(&args, "RECLAIM_EXPIRED", opt.ReclaimExpired)
 	appendInt64Ptr(&args, "RECLAIM_RATIO", opt.ReclaimRatio)
+	appendOpt(&args, "FORK_GROUP", opt.ForkGroup)
+	appendOpt(&args, "FORK_ARM", opt.ForkArm)
 	return c.typedReply(ctx, args...)
 }
 

@@ -309,6 +309,7 @@ var flowStateIDCommands = map[string]bool{
 	"FLOW.EFFECT.RESERVE":    true,
 	"FLOW.EXTEND_LEASE":      true,
 	"FLOW.FAIL":              true,
+	"FLOW.FORK":              true,
 	"FLOW.GET":               true,
 	"FLOW.GOVERNANCE.LEDGER": true,
 	"FLOW.HISTORY":           true,

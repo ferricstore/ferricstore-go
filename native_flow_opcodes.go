@@ -68,4 +68,7 @@ const (
 	nativeOpFlowLimitList          = 0x0256
 	nativeOpFlowBudgetCommit       = 0x0257
 	nativeOpFlowBudgetRelease      = 0x0258
+	nativeOpFlowFork               = 0x0259
+	nativeOpFlowForkGet            = 0x025A
+	nativeOpFlowForkCancel         = 0x025B
 )

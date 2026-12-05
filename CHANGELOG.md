@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Flow forks (FerricStore 0.12.25+): `Client.Fork` copies a Flow as it stood at
+  a history event into isolated runs of a fork group's arm; `ForkGet`
+  summarizes a group by arm and `ForkCancel` closes it. `ClaimDueOptions`
+  gains `ForkGroup` and `ForkArm` to claim one arm (not with a partition); fork
+  claims skip the compact claim payload. Native opcodes 0x0259-0x025B.
+
 ## 0.15.0 - 2026-12-04
 
 - Queue workers and workflow handlers got a nil payload above 64 KiB: a claim

@@ -39,6 +39,12 @@ func buildFlowNativeCommand(name string, args []any) (nativeCommand, bool, error
 		return buildFlowQueryNative(name, nativeOpFlowHistory, args, nativeFlowQueryShape{leadingFields: []string{"id"}})
 	case "FLOW.REWIND":
 		return buildFlowAdminNative(name, nativeOpFlowRewind, args, "id")
+	case "FLOW.FORK":
+		return buildFlowForkNative(args)
+	case "FLOW.FORK.GET":
+		return buildFlowAdminNative(name, nativeOpFlowForkGet, args, "group")
+	case "FLOW.FORK.CANCEL":
+		return buildFlowAdminNative(name, nativeOpFlowForkCancel, args, "group")
 	case "FLOW.POLICY.SET":
 		return buildFlowPolicySetNative(args)
 	case "FLOW.POLICY.GET":

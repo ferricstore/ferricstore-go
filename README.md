@@ -454,6 +454,26 @@ each one's `Status` is `running`, `completed`, `failed`, or `cancelled`.
 Fan-in needs FerricStore 0.11.19 or newer. See
 [`examples/fanout`](examples/fanout/main.go) for the complete program.
 
+### Forks
+
+To rerun a step under new code without touching the run, fork it at one of its
+history events (FerricStore 0.12.25+). Forks go to an isolated lane that only
+claims naming the fork group and arm see:
+
+```go
+fork, err := client.Fork(ctx, ferricstore.ForkOptions{
+	ID: "order-1", ToEvent: eventID, Group: "bench-retry-fix", Arm: "b", Count: 5,
+})
+
+jobs, err := client.ClaimDue(ctx, ferricstore.ClaimDueOptions{
+	Type: "order", State: "charging", Worker: "bench-v2",
+	ForkGroup: "bench-retry-fix", ForkArm: "b",
+})
+
+group, err := client.ForkGet(ctx, "bench-retry-fix") // counts and runs by arm
+_, err = client.ForkCancel(ctx, "bench-retry-fix", "bench done")
+```
+
 ## Flow Query Planner
 
 FerricStore 0.10.0 replaces the collection read commands with bounded FQL1.

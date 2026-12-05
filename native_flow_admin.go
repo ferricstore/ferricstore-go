@@ -23,6 +23,22 @@ func buildFlowAdminNative(name string, opcode uint16, args []any, leadingFields 
 	return nativeCommand{name: name, opcode: opcode, laneID: 1, payload: payload}, true, nil
 }
 
+// buildFlowForkNative sends FLOW.FORK's GROUP as the fork's "group"; other Flow
+// commands read GROUP as a child group id.
+func buildFlowForkNative(args []any) (nativeCommand, bool, error) {
+	command, ok, err := buildFlowAdminNative("FLOW.FORK", nativeOpFlowFork, args, "id")
+	if !ok || err != nil {
+		return command, ok, err
+	}
+	if payload, isMap := command.payload.(map[string]any); isMap {
+		if group, present := payload["group_id"]; present {
+			delete(payload, "group_id")
+			payload["group"] = group
+		}
+	}
+	return command, true, nil
+}
+
 func buildFlowPolicySetNative(args []any) (nativeCommand, bool, error) {
 	if len(args) == 0 {
 		return nativeCommand{}, true, errors.New("FLOW.POLICY.SET missing required arguments")
@@ -448,6 +464,14 @@ func flowAdminNativeField(token string) (string, bool) {
 		return "reason_ref", true
 	case "GROUP":
 		return "group_id", true
+	case "ARM":
+		return "arm", true
+	case "FORK_GROUP":
+		return "fork_group", true
+	case "FORK_ARM":
+		return "fork_arm", true
+	case "EXPECTED_VERSION":
+		return "expected_version", true
 	case "WAIT":
 		return "wait", true
 	case "WAIT_STATE":

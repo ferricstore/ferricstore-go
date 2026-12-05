@@ -206,6 +206,10 @@ type ClaimDueOptions struct {
 	Values            []string
 	IncludeState      bool
 	IncludeAttributes *bool
+	// ForkGroup and ForkArm claim one arm of a fork group (FerricStore
+	// 0.12.25+); set both, and no partition.
+	ForkGroup string
+	ForkArm   string
 }
 
 type ReclaimOptions struct {
