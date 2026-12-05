@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.16.0 - 2026-12-05
+
 - Flow forks (FerricStore 0.12.25+): `Client.Fork` copies a Flow as it stood at
   a history event into isolated runs of a fork group's arm; `ForkGet`
   summarizes a group by arm and `ForkCancel` closes it. `ClaimDueOptions`
