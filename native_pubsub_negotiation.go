@@ -15,7 +15,7 @@ func nativeHelloPayload(clientName string, options ...any) map[string]any {
 		"client_name":             name,
 		"driver_name":             name,
 		"compression":             "none",
-		"compact_flow_responses":  true,
+		"compact_flow_responses":  false,
 		"compact_response_codecs": codecs,
 	}
 }
