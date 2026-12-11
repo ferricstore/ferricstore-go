@@ -162,7 +162,7 @@ func validateNativeServerInitiatedResponse(frame nativeResponse) error {
 		return fmt.Errorf("ferricstore native server-initiated frame has status %d", frame.status)
 	}
 	switch frame.opcode {
-	case nativeOpEvent, nativeOpGoAway:
+	case nativeOpEvent, nativeOpGoAway, nativeOpFlowPushBatch:
 		return nil
 	default:
 		return fmt.Errorf("ferricstore native opcode %d cannot use reserved request_id 0", frame.opcode)
@@ -179,6 +179,9 @@ func nativeConnectionLevelError(frame nativeResponse) error {
 func (e *NativeExecutor) closeConnLocked() error {
 	conn := e.conn
 	flow := e.flow
+	if conn != nil {
+		e.push.endConnection(conn)
+	}
 	e.conn = nil
 	e.reader = nil
 	e.writer = nil

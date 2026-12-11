@@ -47,6 +47,13 @@ func (e *NativeExecutor) readerLoop(conn net.Conn, reader *bufio.Reader, policie
 			if !current {
 				return
 			}
+			if frame.opcode == nativeOpFlowPushBatch {
+				if err := e.push.deliverFrame(frame.value); err != nil {
+					e.closeConnAndFailPendingIfCurrent(conn, err)
+					return
+				}
+				continue
+			}
 			if frame.opcode == nativeOpGoAway {
 				e.handleGoAway(conn)
 			}

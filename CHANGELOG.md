@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- `Client.CompleteAndClaim` completes claimed jobs and claims the next batch
+  in one `FLOW.COMPLETE_AND_CLAIM` round trip (native opcode 0x025C) when the
+  server advertises `flow_complete_and_claim_v1` (ferricstore2 0.2.2 or
+  newer). Otherwise it runs `CompleteMany`, then `ClaimJobs`, decided before
+  sending, so a request the server may have run is never sent again;
+  `NoFallback` returns `ErrFlowCompleteAndClaimUnsupported` instead. Each side
+  reports on its own: `Claimed` keeps the leased jobs when completions fail,
+  and `*CompleteItemsError` names rejected completions.
+- Credit-based push delivery (ferricstore2 0.2.2 or newer, codec
+  `flow_push_batch_v1`): `Client.OpenPushSubscription` returns a
+  `FlowPushSubscription` with `Next`, `GrantCredits` (sent without a reply
+  frame) and `Close`. A subscription ends with its connection
+  (`ErrFlowPushConnectionLost`) or when the server ends it (its
+  `NativeError`). Native opcodes 0x025D-0x0260.
+- Build, test and release with Go 1.26.12, which fixes GO-2026-7049,
+  GO-2026-7051 and GO-2026-7052 in `net/http`.
+
 ## 0.16.0 - 2026-12-05
 
 - Flow forks (FerricStore 0.12.25+): `Client.Fork` copies a Flow as it stood at

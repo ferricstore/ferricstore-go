@@ -71,4 +71,9 @@ const (
 	nativeOpFlowFork               = 0x0259
 	nativeOpFlowForkGet            = 0x025A
 	nativeOpFlowForkCancel         = 0x025B
+	nativeOpFlowCompleteAndClaim   = 0x025C
+	nativeOpFlowPushSubscribe      = 0x025D
+	nativeOpFlowPushCredit         = 0x025E
+	nativeOpFlowPushUnsubscribe    = 0x025F
+	nativeOpFlowPushBatch          = 0x0260
 )

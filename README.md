@@ -242,6 +242,65 @@ stats, err := handle.Join()
 
 Use `ErrorPolicyRetry` for transient errors, `ErrorPolicyFail` for permanent business failures, and `ErrorPolicyReturn` when your app wants to handle the error and leave the job lease semantics explicit.
 
+### Complete and claim in one round trip
+
+A worker loop that claims jobs without payloads can complete its finished
+jobs and claim the next batch in one request:
+
+```go
+claim := ferricstore.ClaimDueOptions{Type: "email", Worker: "worker-1", PartitionKey: "tenant:1", Limit: 50}
+jobs, err := client.ClaimJobs(ctx, claim)
+for err == nil && len(jobs) > 0 {
+	// Handle jobs here.
+	result, err := client.CompleteAndClaim(ctx, ferricstore.CompleteAndClaimOptions{
+		Complete: ferricstore.CompleteManyOptions{Items: jobs},
+		Claim:    claim,
+	})
+	if err != nil {
+		log.Print(err) // result.Claimed still holds the jobs leased to this worker
+	}
+	jobs = result.Claimed
+}
+```
+
+ferricstore2 0.2.2 or newer runs it as one `FLOW.COMPLETE_AND_CLAIM`. Other
+servers, HTTP clients, and options the compact form cannot carry (a result,
+payload, values or state metadata on the completion; payloads or several
+states on the claim) get `CompleteMany`, then `ClaimJobs`. The SDK picks the
+path before it sends anything, so it never resends a request the server may
+have run. Set `NoFallback` to get `ErrFlowCompleteAndClaimUnsupported`
+instead.
+
+### Push delivery
+
+On ferricstore2 0.2.2 or newer, a worker can subscribe and let the server push
+leased jobs as credits allow, instead of polling:
+
+```go
+sub, err := client.OpenPushSubscription(ctx, ferricstore.PushSubscriptionOptions{
+	Claim:          ferricstore.ClaimDueOptions{Type: "email", Worker: "worker-1", PartitionKey: "tenant:1"},
+	InitialCredits: 100,
+	MaxBatch:       50,
+})
+defer sub.Close(context.Background())
+for {
+	jobs, err := sub.Next(ctx)
+	if err != nil {
+		break // ErrFlowPushConnectionLost: open a new subscription
+	}
+	// Handle and complete jobs here, then let the server send as many more.
+	if err := sub.GrantCredits(ctx, len(jobs)); err != nil {
+		break
+	}
+}
+```
+
+Pushed jobs carry no payload, like `ClaimJobs`. A subscription lives on one
+connection; when the connection closes, `Next` returns the batches already
+received, then `ErrFlowPushConnectionLost`. When the server ends it (for
+example after a leader change), `Next` returns the server's `NativeError`.
+Servers without push return `ErrFlowPushUnsupported`.
+
 ## Large Payloads
 
 Payloads up to the request limit work like small ones. Reads return a payload
@@ -815,7 +874,7 @@ and is deprecated.
 
 ## Toolchain
 
-The module requires Go 1.24 or newer. This repo pins Go 1.26.11 for development and release verification with mise:
+The module requires Go 1.24 or newer. This repo pins Go 1.26.12 for development and release verification with mise:
 
 ```bash
 brew install mise
