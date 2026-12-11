@@ -120,8 +120,9 @@ func TestHelloNegotiatesCompactPubSubPublishMode(t *testing.T) {
 }
 
 func TestHelloRequestsPubSubBatchOnlyWhenOptionsAdvertiseEventOpcode(t *testing.T) {
+	base := []any{"flow_claim_jobs_v1", "flow_query_result_v1", "flow_record_v1", "ok_list_v1"}
 	legacy := nativeHelloPayload("test-client", map[string]any{})
-	if got := legacy["compact_response_codecs"]; !reflect.DeepEqual(got, []any{"flow_query_result_v1"}) {
+	if got := legacy["compact_response_codecs"]; !reflect.DeepEqual(got, base) {
 		t.Fatalf("legacy compact_response_codecs = %#v", got)
 	}
 
@@ -133,7 +134,7 @@ func TestHelloRequestsPubSubBatchOnlyWhenOptionsAdvertiseEventOpcode(t *testing.
 		},
 	}
 	payload := nativeHelloPayload("test-client", options)
-	want := []any{"flow_query_result_v1", "pubsub_batch_v1"}
+	want := append(append([]any{}, base...), "pubsub_batch_v1")
 	if got := payload["compact_response_codecs"]; !reflect.DeepEqual(got, want) {
 		t.Fatalf("advertised compact_response_codecs = %#v; want %#v", got, want)
 	}
@@ -145,7 +146,7 @@ func TestHelloRequestsPubSubBatchOnlyWhenOptionsAdvertiseEventOpcode(t *testing.
 			},
 		},
 	}
-	if got := nativeHelloPayload("test-client", wrongOpcode)["compact_response_codecs"]; !reflect.DeepEqual(got, []any{"flow_query_result_v1"}) {
+	if got := nativeHelloPayload("test-client", wrongOpcode)["compact_response_codecs"]; !reflect.DeepEqual(got, base) {
 		t.Fatalf("wrong-opcode compact_response_codecs = %#v", got)
 	}
 }

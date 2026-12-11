@@ -2,7 +2,12 @@ package ferricstore
 
 func nativeHelloPayload(clientName string, options ...any) map[string]any {
 	name := nativeClientName(clientName)
-	codecs := []any{"flow_query_result_v1"}
+	codecs := []any{
+		"flow_claim_jobs_v1",
+		"flow_query_result_v1",
+		"flow_record_v1",
+		"ok_list_v1",
+	}
 	if len(options) > 0 && nativeOptionsAdvertiseCodec(options[0], "pubsub_batch_v1", nativeOpEvent) {
 		codecs = append(codecs, "pubsub_batch_v1")
 	}
