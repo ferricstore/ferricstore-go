@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Native `HELLO` now negotiates `compact_flow_responses: true` with
+  `flow_claim_jobs_v1`, `flow_query_result_v1`, `flow_record_v1`, and
+  `ok_list_v1` (plus `pubsub_batch_v1` when advertised), enabling compact
+  `FLOW.QUERY` (`0xA0`), `FLOW.GET` (`0x84`), `FLOW.CLAIM_DUE` (`0x80`), and
+  batch OK-list (`0x81`) replies on servers including `ferricstore2`.
+
 ## 0.17.0 - 2026-12-11
 
 - `Client.CompleteAndClaim` completes claimed jobs and claims the next batch

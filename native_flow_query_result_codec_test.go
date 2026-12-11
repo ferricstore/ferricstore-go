@@ -150,12 +150,17 @@ func TestNativeCompactFlowQueryResultRejectsReservedTruncatedAndTrailingData(t *
 	}
 }
 
-func TestNativeHelloRequestsQueryCodecWithoutBroadCompactFlowResponses(t *testing.T) {
+func TestNativeHelloRequestsCompactFlowResponseCodecs(t *testing.T) {
 	payload := nativeHelloPayload("test-client")
-	if payload["compact_flow_responses"] != false {
+	if payload["compact_flow_responses"] != true {
 		t.Fatalf("compact_flow_responses = %#v", payload["compact_flow_responses"])
 	}
-	want := []any{"flow_query_result_v1"}
+	want := []any{
+		"flow_claim_jobs_v1",
+		"flow_query_result_v1",
+		"flow_record_v1",
+		"ok_list_v1",
+	}
 	if !reflect.DeepEqual(payload["compact_response_codecs"], want) {
 		t.Fatalf("compact_response_codecs = %#v, want %#v", payload["compact_response_codecs"], want)
 	}
