@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.17.0 - 2026-12-11
+
 - `Client.CompleteAndClaim` completes claimed jobs and claims the next batch
   in one `FLOW.COMPLETE_AND_CLAIM` round trip (native opcode 0x025C) when the
   server advertises `flow_complete_and_claim_v1` (ferricstore2 0.2.2 or
