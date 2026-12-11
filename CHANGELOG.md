@@ -16,6 +16,8 @@
   frame) and `Close`. A subscription ends with its connection
   (`ErrFlowPushConnectionLost`) or when the server ends it (its
   `NativeError`). Native opcodes 0x025D-0x0260.
+- Build, test and release with Go 1.26.12, which fixes GO-2026-7049,
+  GO-2026-7051 and GO-2026-7052 in `net/http`.
 
 ## 0.16.0 - 2026-12-05
 

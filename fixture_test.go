@@ -223,8 +223,11 @@ func TestToolchainPinsIncludeTLSVulnerabilityFix(t *testing.T) {
 		if strings.Contains(contents, "1.26.10") {
 			t.Fatalf("%s pins Go 1.26.10, which is affected by GO-2026-6859", path)
 		}
-		if !strings.Contains(contents, "1.26.11") {
-			t.Fatalf("%s must pin Go 1.26.11 or newer", path)
+		if strings.Contains(contents, "1.26.11") {
+			t.Fatalf("%s pins Go 1.26.11, which is affected by GO-2026-7049, GO-2026-7051 and GO-2026-7052", path)
+		}
+		if !strings.Contains(contents, "1.26.12") {
+			t.Fatalf("%s must pin Go 1.26.12 or newer", path)
 		}
 	}
 }
