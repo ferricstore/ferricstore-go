@@ -1,0 +1,217 @@
+package ferricstore
+
+import (
+	"context"
+	"errors"
+	"net"
+	"sync"
+	"sync/atomic"
+)
+
+// nativePushRegistry holds the executor's open push subscriptions. A
+// subscription belongs to the connection that carried its SUBSCRIBE and ends
+// with it. Lock order: NativeExecutor.mu, then mu, then a subscription's mu.
+type nativePushRegistry struct {
+	mu     sync.Mutex
+	subs   map[uint64]*FlowPushSubscription
+	nextID atomic.Uint64
+}
+
+func (r *nativePushRegistry) add(sub *FlowPushSubscription) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.subs == nil {
+		r.subs = make(map[uint64]*FlowPushSubscription)
+	}
+	r.subs[sub.id] = sub
+}
+
+func (r *nativePushRegistry) remove(id uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.subs, id)
+}
+
+func (r *nativePushRegistry) lookup(id uint64) *FlowPushSubscription {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.subs[id]
+}
+
+// endConnection ends every subscription conn carried.
+func (r *nativePushRegistry) endConnection(conn net.Conn) {
+	r.mu.Lock()
+	var ended []*FlowPushSubscription
+	for id, sub := range r.subs {
+		if sub.conn == conn {
+			ended = append(ended, sub)
+			delete(r.subs, id)
+		}
+	}
+	r.mu.Unlock()
+	for _, sub := range ended {
+		sub.end(ErrFlowPushConnectionLost)
+	}
+}
+
+// deliverFrame routes an unsolicited FLOW.PUSH.BATCH frame. A frame for a
+// subscription that is gone is dropped; its jobs wait out their leases.
+func (r *nativePushRegistry) deliverFrame(value any) error {
+	raw, ok := value.(nativeCompactRawReply)
+	if !ok {
+		return errors.New("ferricstore native FLOW.PUSH.BATCH frame is not compact")
+	}
+	id, err := nativeFlowPushFrameSubscription(raw)
+	if err != nil {
+		return err
+	}
+	sub := r.lookup(id)
+	if sub == nil {
+		return nil
+	}
+	frame, err := decodeNativeFlowPushFrame(raw, sub.layout)
+	if err != nil {
+		return err
+	}
+	if frame.terminated != nil {
+		r.remove(id)
+		sub.end(frame.terminated)
+		return nil
+	}
+	return sub.deliver(frame.jobs)
+}
+
+func (e *NativeExecutor) openPushSubscription(
+	ctx context.Context,
+	claim nativeFlowClaimDuePayload,
+	initialCredits uint32,
+	maxBatch int,
+) (*FlowPushSubscription, error) {
+	ctx, release, err := e.beginPushRequest(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	if err := e.ensureConnectedLocked(ctx); err != nil {
+		return nil, err
+	}
+	e.mu.Lock()
+	conn := e.conn
+	supported := e.responseCodecs.negotiated && e.responseCodecs.byOpcode[nativeOpFlowPushBatch] == nativeCodecFlowPushBatch
+	e.mu.Unlock()
+	if !supported {
+		return nil, ErrFlowPushUnsupported
+	}
+	sub := &FlowPushSubscription{
+		exec: e, conn: conn, id: e.push.nextID.Add(1), laneID: e.nextDataLane(),
+		layout: compactClaimLayout(claim.returnMode), maxBatch: maxBatch,
+		ready: make(chan struct{}, 1), done: make(chan struct{}),
+	}
+	// Register before sending: the server may push a batch before its reply.
+	e.push.add(sub)
+	if !e.isCurrentConn(conn) {
+		e.push.remove(sub.id)
+		sub.end(ErrFlowPushConnectionLost)
+		return nil, ErrFlowPushConnectionLost
+	}
+	payload := nativeFlowPushSubscribePayload{
+		subscriptionID: sub.id, initialCredits: initialCredits, maxBatch: uint32(maxBatch), claim: claim,
+	}
+	_, err, _ = e.requestOnceOnConnection(ctx, nativeOpFlowPushSubscribe, sub.laneID, payload, nativeFlagCustomPayload, conn, true)
+	if err == nil {
+		return sub, nil
+	}
+	e.push.remove(sub.id)
+	sub.end(err)
+	var notSent *commandNotSentError
+	var refused NativeError
+	if !errors.As(err, &notSent) && !errors.As(err, &refused) {
+		// The outcome is unknown, so drop any subscription the server holds.
+		unsubscribeCtx, cancel := nativeContextWithBudget(context.Background(), e.opts.Timeout, nativeRequestBudget{})
+		if cancel != nil {
+			defer cancel()
+		}
+		_ = e.writeNoReply(unsubscribeCtx, nativeOpFlowPushUnsubscribe, sub.laneID, nativeFlowPushUnsubscribeBody(sub.id), conn)
+	}
+	return nil, err
+}
+
+// requestOnPushConnection sends a request on the connection that carries a
+// subscription and waits for its reply.
+func (e *NativeExecutor) requestOnPushConnection(ctx context.Context, opcode uint16, laneID uint32, body []byte, conn net.Conn) (any, error) {
+	ctx, release, err := e.beginPushRequest(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	value, err, _ := e.requestOnceOnConnection(ctx, opcode, laneID, body, nativeFlagCustomPayload, conn, true)
+	return value, err
+}
+
+// sendNoReply sends a FLAG_NO_REPLY request on conn; the server answers
+// nothing, not even an error.
+func (e *NativeExecutor) sendNoReply(ctx context.Context, opcode uint16, laneID uint32, body []byte, conn net.Conn) error {
+	ctx, release, err := e.beginPushRequest(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	err = e.writeNoReply(ctx, opcode, laneID, body, conn)
+	if errors.Is(err, errNativeConnectionUnavailable) {
+		return ErrFlowPushConnectionLost
+	}
+	return err
+}
+
+func (e *NativeExecutor) writeNoReply(ctx context.Context, opcode uint16, laneID uint32, body []byte, conn net.Conn) error {
+	written, err := e.writeRequest(ctx, opcode, laneID, e.nextRequestID(), body, nativeFlagCustomPayload|nativeFlagNoReply, conn, true)
+	if err == nil {
+		return nil
+	}
+	var notSent *commandNotSentError
+	if !errors.As(err, &notSent) && written != nil {
+		// A partly written frame leaves the stream unusable.
+		e.closeConnAndFailPendingIfCurrent(written, err)
+	}
+	return err
+}
+
+// beginPushRequest takes the session gate and request slot and bounds ctx by
+// the executor timeout. Call release when done.
+func (e *NativeExecutor) beginPushRequest(ctx context.Context) (context.Context, func(), error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := e.sessionGate.readLock(ctx); err != nil {
+		return nil, nil, markCommandNotSent(err)
+	}
+	if err := e.beginRequest(); err != nil {
+		e.sessionGate.readUnlock()
+		return nil, nil, markCommandNotSent(err)
+	}
+	requestCtx, cancel := nativeContextWithBudget(ctx, e.opts.Timeout, nativeRequestBudget{})
+	return requestCtx, func() {
+		if cancel != nil {
+			cancel()
+		}
+		e.endRequest()
+		e.sessionGate.readUnlock()
+	}, nil
+}
+
+func (e *NativeExecutor) isCurrentConn(conn net.Conn) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.conn == conn
+}
+
+// advertisesCompactCodec connects if needed and reports whether the server
+// advertised codec for opcode in HELLO.
+func (e *NativeExecutor) advertisesCompactCodec(ctx context.Context, opcode uint16, codec nativeCompactCodec) (bool, error) {
+	if err := e.ensureConnectedLocked(ctx); err != nil {
+		return false, err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.responseCodecs.negotiated && e.responseCodecs.byOpcode[opcode] == codec, nil
+}

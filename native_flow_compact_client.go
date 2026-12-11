@@ -81,6 +81,15 @@ func (c *Client) tryClaimDueNativeCompact(ctx context.Context, opt ClaimDueOptio
 	if c.currentLegacySession() != nil {
 		return nil, false, nil
 	}
+	payload := compactClaimDuePayload(opt, leaseMS, limit)
+	budget := nativeBlockingMillisecondsBudget(payload.blockMS)
+	value, err := native.requestWithBudget(ctx, nativeOpFlowClaimDue, nativeAutoLaneID, payload, nativeFlagCustomPayload, budget)
+	return value, true, err
+}
+
+// compactClaimDuePayload builds the compact FLOW.CLAIM_DUE body for options
+// claimDueCompactEligible accepts.
+func compactClaimDuePayload(opt ClaimDueOptions, leaseMS int64, limit int) nativeFlowClaimDuePayload {
 	blockMS := int64(-1)
 	if opt.BlockMS != nil {
 		blockMS = *opt.BlockMS
@@ -127,9 +136,22 @@ func (c *Client) tryClaimDueNativeCompact(ctx context.Context, opt ClaimDueOptio
 		payload.partitionMode = 2
 		payload.partitionStrings = opt.PartitionKeys
 	}
-	budget := nativeBlockingMillisecondsBudget(blockMS)
-	value, err := native.requestWithBudget(ctx, nativeOpFlowClaimDue, nativeAutoLaneID, payload, nativeFlagCustomPayload, budget)
-	return value, true, err
+	return payload
+}
+
+// compactClaimLayout is the claimed-job layout the server answers a compact
+// claim's return mode with.
+func compactClaimLayout(returnMode byte) nativeCompactClaimLayout {
+	switch returnMode {
+	case 2:
+		return nativeCompactClaimState
+	case 3:
+		return nativeCompactClaimAttributes
+	case 4:
+		return nativeCompactClaimStateAttributes
+	default:
+		return nativeCompactClaimBase
+	}
 }
 
 func (c *Client) tryCompleteManyNativeCompact(ctx context.Context, opt CompleteManyOptions, now int64) ([]FlowRecord, bool, error) {
@@ -144,19 +166,9 @@ func (c *Client) tryCompleteManyNativeCompact(ctx context.Context, opt CompleteM
 	if c.currentLegacySession() != nil {
 		return nil, false, nil
 	}
-	mixed := opt.PartitionKey == ""
-	for _, item := range opt.Items {
-		if mixed && item.PartitionKey == "" {
-			return nil, true, errors.New("FLOW.COMPLETE_MANY mixed items require partition key")
-		}
-	}
-	var partition any
-	if !mixed {
-		partition = opt.PartitionKey
-	}
-	payload := nativeFlowCompleteManyPayload{
-		partition: partition, now: now, independent: boolPtrMarker(opt.Independent),
-		typedItems: opt.Items, mixed: mixed,
+	payload, err := compactCompleteManyPayload(opt, now)
+	if err != nil {
+		return nil, true, err
 	}
 	value, err := native.request(ctx, nativeOpFlowCompleteMany, nativeAutoLaneID, payload, nativeFlagCustomPayload)
 	if err != nil {
@@ -164,6 +176,29 @@ func (c *Client) tryCompleteManyNativeCompact(ctx context.Context, opt CompleteM
 	}
 	records, err := recordsOrNil(value, c.codec, len(opt.Items))
 	return records, true, err
+}
+
+// compactCompleteManyPayload builds the compact FLOW.COMPLETE_MANY body for
+// options completeManyCompactEligible accepts.
+func compactCompleteManyPayload(opt CompleteManyOptions, now int64) (nativeFlowCompleteManyPayload, error) {
+	mixed := opt.PartitionKey == ""
+	for _, item := range opt.Items {
+		if mixed && item.PartitionKey == "" {
+			return nativeFlowCompleteManyPayload{}, errors.New("FLOW.COMPLETE_MANY mixed items require partition key")
+		}
+	}
+	var partition any
+	if !mixed {
+		partition = opt.PartitionKey
+	}
+	items := opt.Items
+	if items == nil {
+		items = []ClaimedItem{}
+	}
+	return nativeFlowCompleteManyPayload{
+		partition: partition, now: now, independent: boolPtrMarker(opt.Independent),
+		typedItems: items, mixed: mixed,
+	}, nil
 }
 
 func createManyCompactEligible(opt CreateManyOptions) bool {

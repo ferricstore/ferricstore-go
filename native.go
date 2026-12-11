@@ -118,6 +118,7 @@ type NativeExecutor struct {
 	eventDeliveryEnabled bool
 	eventBufferedBytes   int
 	droppedEvents        atomic.Uint64
+	push                 nativePushRegistry
 }
 
 type nativePendingRequest struct {

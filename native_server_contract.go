@@ -23,6 +23,8 @@ const (
 	nativeCodecOKList
 	nativeCodecPipeline
 	nativeCodecFlowQueryResult
+	nativeCodecFlowCompleteAndClaim
+	nativeCodecFlowPushBatch
 )
 
 type nativeResponseCodecs struct {
@@ -297,6 +299,10 @@ func nativeCompactCodecByName(name string) (nativeCompactCodec, bool) {
 		return nativeCodecPipeline, true
 	case "flow_query_result_v1":
 		return nativeCodecFlowQueryResult, true
+	case "flow_complete_and_claim_v1":
+		return nativeCodecFlowCompleteAndClaim, true
+	case "flow_push_batch_v1":
+		return nativeCodecFlowPushBatch, true
 	default:
 		return 0, false
 	}

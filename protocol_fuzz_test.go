@@ -41,6 +41,10 @@ func FuzzDecodeNativeCompactResponses(f *testing.F) {
 		{nativeCompactBinaryMapList, 0, 0, 0, 0},
 		{nativeCompactIntegerList, 0, 0, 0, 0},
 		{nativeCompactPipelineResponse, 0, 0, 0, 0},
+		{nativeCompactFlowCompleteAndClaim, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+		{nativeCompactFlowCompleteAndClaim, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0},
+		{nativeCompactFlowPushBatch, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0},
+		{nativeCompactFlowPushBatch, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 5, 0, 0, 0, 0},
 	} {
 		f.Add(seed)
 	}
@@ -56,6 +60,12 @@ func FuzzDecodeNativeCompactResponses(f *testing.F) {
 		_, _ = decodeNativeCompactBinaryMapList(raw)
 		_, _ = decodeNativeCompactIntegerList(raw)
 		_, _ = decodeNativeCompactPipelineResponse(raw)
+		for _, layout := range []nativeCompactClaimLayout{
+			nativeCompactClaimBase, nativeCompactClaimAttributes, nativeCompactClaimState, nativeCompactClaimStateAttributes,
+		} {
+			_, _ = decodeNativeCompleteAndClaimReply(raw, layout)
+			_, _ = decodeNativeFlowPushFrame(raw, layout)
+		}
 		for _, opcode := range []uint16{nativeOpGet, nativeOpMGet, nativeOpSet, nativeOpPipeline, nativeOpFlowClaimDue} {
 			_, _, _ = decodeNativeCompactValue(opcode, raw)
 		}

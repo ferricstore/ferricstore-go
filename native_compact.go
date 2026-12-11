@@ -1,6 +1,7 @@
 package ferricstore
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -58,6 +59,10 @@ func decodeNativeCompactValueWithCodecs(opcode uint16, data []byte, codecs nativ
 	case nativeCompactFlowQueryResult:
 		value, err := decodeNativeCompactFlowQueryResult(data)
 		return nativeCompactResult(opcode, data[0], value, err)
+	case nativeCompactFlowCompleteAndClaim, nativeCompactFlowPushBatch:
+		// Their claimed-job layout depends on the request, so the caller that
+		// knows it decodes these bytes.
+		return nativeCompactRawReply(bytes.Clone(data)), true, nil
 	default:
 		return nil, false, nil
 	}
@@ -99,6 +104,10 @@ func nativeCompactCodecAcceptsMarker(codec nativeCompactCodec, marker byte) bool
 		}
 	case nativeCodecFlowQueryResult:
 		return marker == nativeCompactFlowQueryResult
+	case nativeCodecFlowCompleteAndClaim:
+		return marker == nativeCompactFlowCompleteAndClaim
+	case nativeCodecFlowPushBatch:
+		return marker == nativeCompactFlowPushBatch
 	default:
 		return false
 	}
