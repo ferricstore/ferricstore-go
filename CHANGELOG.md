@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.18.0 - 2026-12-11
+
 - Native `HELLO` now requests `flow_claim_jobs_v1`, `flow_query_result_v1`,
   `flow_record_v1`, and `ok_list_v1` in `compact_response_codecs` (plus
   `pubsub_batch_v1` when advertised) while keeping `compact_flow_responses: false`
