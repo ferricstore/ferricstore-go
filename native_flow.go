@@ -29,6 +29,8 @@ func buildFlowNativeCommand(name string, args []any) (nativeCommand, bool, error
 		return buildFlowAdminNative(name, nativeOpFlowTransition, args, "id", "from_state", "to_state")
 	case "FLOW.RETRY":
 		return buildFlowAdminNative(name, nativeOpFlowRetry, args, "id", "lease_token")
+	case "FLOW.RELEASE":
+		return buildFlowAdminNative(name, nativeOpFlowRelease, args, "id", "lease_token")
 	case "FLOW.FAIL":
 		return buildFlowAdminNative(name, nativeOpFlowFail, args, "id", "lease_token")
 	case "FLOW.CANCEL":
@@ -77,6 +79,8 @@ func buildFlowNativeCommand(name string, args []any) (nativeCommand, bool, error
 		return buildFlowMutationManyNative(name, nativeOpFlowTransitionMany, args, nativeFlowManyTransition)
 	case "FLOW.RETRY_MANY":
 		return buildFlowMutationManyNative(name, nativeOpFlowRetryMany, args, nativeFlowManyClaimed)
+	case "FLOW.RELEASE_MANY":
+		return buildFlowMutationManyNative(name, nativeOpFlowReleaseMany, args, nativeFlowManyClaimed)
 	case "FLOW.FAIL_MANY":
 		return buildFlowMutationManyNative(name, nativeOpFlowFailMany, args, nativeFlowManyClaimed)
 	case "FLOW.CANCEL_MANY":

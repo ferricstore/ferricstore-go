@@ -32,6 +32,9 @@ Default behavior matches the Python SDK for normal client usage: one native prot
 | `complete_many` | `CompleteMany` | Covered |
 | `retry` | `Retry`, `RetryWith` outcome | Covered |
 | `retry_many` | `RetryMany` | Covered |
+| `release` | `Release`, `ReleaseWith` outcome | Covered |
+| `release_many` | `ReleaseMany` | Covered |
+| worker `drain` | `QueueWorkerHandle.Drain`, `WorkflowWorkerHandle.Drain` | Covered |
 | `fail` | `Fail`, `FailWith` outcome | Covered |
 | `fail_many` | `FailMany` | Covered |
 | `cancel` | `Cancel` | Covered |

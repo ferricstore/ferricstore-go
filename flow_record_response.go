@@ -146,6 +146,10 @@ func recordFromMap(m map[string]any, codec Codec) (FlowRecord, error) {
 			maxFlowExactIntegerV080,
 		)
 	}
+	releases, err := optionalResponseInt64(m, "releases")
+	if err != nil {
+		return FlowRecord{}, err
+	}
 	maxActiveMS, err := optionalResponseInt64(m, "max_active_ms")
 	if err != nil {
 		return FlowRecord{}, err
@@ -204,6 +208,7 @@ func recordFromMap(m map[string]any, codec Codec) (FlowRecord, error) {
 		LeaseToken:       leaseToken,
 		FencingToken:     fencingToken,
 		Version:          version,
+		Releases:         releases,
 		ParentFlowID:     parentFlowID,
 		RootFlowID:       rootFlowID,
 		CorrelationID:    correlationID,

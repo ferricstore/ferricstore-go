@@ -27,6 +27,7 @@ func (c *Client) SetPolicy(ctx context.Context, flowType string, opt PolicyOptio
 	if err := appendFlowMaxActiveMS(&args, opt.MaxActiveMS); err != nil {
 		return PolicySnapshot{}, err
 	}
+	appendInt64Ptr(&args, "MAX_RELEASES", opt.MaxReleases)
 	if opt.IndexedAttributes != nil {
 		appendOpt(&args, "INDEXED_ATTRIBUTES", opt.IndexedAttributes)
 	}
@@ -88,7 +89,7 @@ func canonicalizePolicyMetadataKeys(opt PolicyOptions) PolicyOptions {
 }
 
 func validateAppliedPolicy(policy map[string]any, opt PolicyOptions) error {
-	if opt.MaxActiveMS == nil && opt.Retry == nil && len(opt.States) == 0 && len(opt.StatePolicies) == 0 && opt.IndexedAttributes == nil && opt.IndexedStateMeta == "" && !opt.IndexedStateMetaSet {
+	if opt.MaxActiveMS == nil && opt.MaxReleases == nil && opt.Retry == nil && len(opt.States) == 0 && len(opt.StatePolicies) == 0 && opt.IndexedAttributes == nil && opt.IndexedStateMeta == "" && !opt.IndexedStateMetaSet {
 		return nil
 	}
 	if opt.IndexedAttributes != nil {
@@ -119,6 +120,12 @@ func validateAppliedPolicy(policy map[string]any, opt PolicyOptions) error {
 		}
 		if err := validateAppliedMaxActiveMS(actual, opt.MaxActiveMS); err != nil {
 			return err
+		}
+	}
+	if opt.MaxReleases != nil {
+		actual, err := responseInt64(policy["max_releases"], nil)
+		if err != nil || actual != *opt.MaxReleases {
+			return fmt.Errorf("FLOW.POLICY.SET response omitted max_releases %d", *opt.MaxReleases)
 		}
 	}
 

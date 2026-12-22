@@ -313,6 +313,7 @@ var flowStateIDCommands = map[string]bool{
 	"FLOW.GET":               true,
 	"FLOW.GOVERNANCE.LEDGER": true,
 	"FLOW.HISTORY":           true,
+	"FLOW.RELEASE":           true,
 	"FLOW.RETRY":             true,
 	"FLOW.REWIND":            true,
 	"FLOW.SIGNAL":            true,

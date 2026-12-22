@@ -15,13 +15,15 @@ type FlowRecord struct {
 	// (64 KiB, or its PayloadMaxBytes) and the record carries PayloadRef
 	// instead. Claims and StartAndClaim fill such payloads themselves unless
 	// the caller set PayloadMaxBytes.
-	PayloadOmitted   bool
-	Error            any
-	FailureReason    string
-	MaxActiveMS      int64
-	LeaseToken       string
-	FencingToken     int64
-	Version          int64
+	PayloadOmitted bool
+	Error          any
+	FailureReason  string
+	MaxActiveMS    int64
+	LeaseToken     string
+	FencingToken   int64
+	Version        int64
+	// Releases counts how often the Flow was handed back with no attempt spent.
+	Releases         int64
 	ParentFlowID     string
 	RootFlowID       string
 	CorrelationID    string

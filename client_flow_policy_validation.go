@@ -20,6 +20,9 @@ func validatePolicyOptions(flowType string, opt PolicyOptions) error {
 	if _, err := canonicalFlowMaxActiveMS(opt.MaxActiveMS); err != nil {
 		return err
 	}
+	if err := validateMaxReleases(opt.MaxReleases); err != nil {
+		return err
+	}
 	if opt.ExpectedGeneration != nil &&
 		(*opt.ExpectedGeneration < 0 || *opt.ExpectedGeneration > maxFlowPolicyGeneration) {
 		return fmt.Errorf(

@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Release claimed Flows (ferricstore2 0.2.11 or newer): `Client.Release` and
+  `Client.ReleaseMany` hand leased Flows back with no attempt spent, with an
+  optional `RunAtMS` and a `Reason` of up to 64 bytes. A handler does the same
+  by returning `ReleaseWith(reason)`: a queue handler as its error, a workflow
+  handler as its outcome or error. `PolicyOptions.MaxReleases` and
+  `PolicySnapshot.MaxReleases` limit how often, `FlowRecord.Releases` counts,
+  and worker results count `Released`. `*ReleaseItemsError` names the items a
+  server rejected. Native opcodes 0x0261 and 0x0262. In a group, the commands
+  need `CLUSTER.UPGRADE FINALIZE` first.
+- `QueueWorkerHandle.Drain` and `WorkflowWorkerHandle.Drain` stop a started
+  worker and hand its Flows back: those not started at once, those still
+  running when the timeout (25 seconds) is up, after their contexts are
+  canceled.
+
 ## 0.18.0 - 2026-12-11
 
 - Native `HELLO` now requests `flow_claim_jobs_v1`, `flow_query_result_v1`,

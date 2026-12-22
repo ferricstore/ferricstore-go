@@ -63,6 +63,8 @@ func (q *Queue) Worker(worker string, handler QueueHandler, opts WorkerOptions) 
 	return &QueueWorker{client: q.client, Type: q.Type, Worker: worker, Handler: handler, Options: opts}
 }
 
+// QueueHandler handles one claimed Flow. Its error follows the ErrorPolicy,
+// except that ReleaseWith hands the Flow back with no attempt spent.
 type QueueHandler func(context.Context, FlowRecord) error
 
 type ErrorPolicy int
@@ -108,6 +110,8 @@ type QueueWorkerResult struct {
 	Retried    int
 	Failed     int
 	ClaimCalls int
+	// Released counts the Flows handed back with no attempt spent.
+	Released int
 }
 
 type QueueWorker struct {
@@ -118,7 +122,12 @@ type QueueWorker struct {
 	Options WorkerOptions
 }
 
+// RunOnce claims one batch, runs its handlers and settles every Flow of it.
 func (w *QueueWorker) RunOnce(ctx context.Context) (QueueWorkerResult, error) {
+	return w.runOnce(ctx, nil)
+}
+
+func (w *QueueWorker) runOnce(ctx context.Context, drain *workerDrain) (QueueWorkerResult, error) {
 	if w.Handler == nil {
 		return QueueWorkerResult{}, errors.New("queue worker handler is nil")
 	}
@@ -170,15 +179,20 @@ func (w *QueueWorker) RunOnce(ctx context.Context) (QueueWorkerResult, error) {
 			firstErr = err
 		}
 	}
-	run := func(job FlowRecord) {
-		handlerErr := invokeQueueHandler(w.Handler, ctx, job)
+	count := func(counter *int, by int, err error) {
+		recordErr(err)
+		mu.Lock()
+		defer mu.Unlock()
+		*counter += by
+	}
+	settle := func(job FlowRecord, handlerErr error) {
 		if handlerErr == nil {
-			successfulJobs <- ClaimedItem{
-				ID:           job.ID,
-				PartitionKey: job.PartitionKey,
-				LeaseToken:   job.LeaseToken,
-				FencingToken: job.FencingToken,
-			}
+			successfulJobs <- claimedItem(job)
+			return
+		}
+		if outcome, ok := releaseOutcome(handlerErr); ok {
+			released, err := releaseClaims(ctx, w.client, []ClaimedItem{claimedItem(job)}, outcome)
+			count(&result.Released, released, err)
 			return
 		}
 		if opts.ErrorPolicy == ErrorPolicyReturn {
@@ -197,9 +211,7 @@ func (w *QueueWorker) RunOnce(ctx context.Context) (QueueWorkerResult, error) {
 				recordErr(err)
 				return
 			}
-			mu.Lock()
-			defer mu.Unlock()
-			result.Failed++
+			count(&result.Failed, 1, nil)
 			return
 		}
 		_, err := w.client.Retry(ctx, RetryOptions{
@@ -213,22 +225,32 @@ func (w *QueueWorker) RunOnce(ctx context.Context) (QueueWorkerResult, error) {
 			recordErr(err)
 			return
 		}
-		mu.Lock()
-		defer mu.Unlock()
-		result.Retried++
+		count(&result.Retried, 1, nil)
 	}
+	batch := &heldBatch{
+		drain: drain,
+		handle: func(ctx context.Context, job *heldJob) func() {
+			handlerErr := invokeQueueHandler(w.Handler, ctx, job.record)
+			return func() { settle(job.record, handlerErr) }
+		},
+		release: func(claims []ClaimedItem, outcome ReleaseResult) {
+			released, err := releaseClaims(ctx, w.client, claims, outcome)
+			count(&result.Released, released, err)
+		},
+	}
+	batch.hold(jobs)
 	go func() {
-		runConcurrent(jobs, opts.Concurrency, run)
+		batch.run(ctx, opts.Concurrency)
 		close(successfulJobs)
 	}()
 	var completionErrors []error
 	for {
-		batch, open := nextQueueCompletionBatch(successfulJobs, opts.BatchSize)
-		if len(batch) > 0 {
-			if err := w.completeSuccessfulJobs(ctx, batch); err != nil {
+		completions, open := nextQueueCompletionBatch(successfulJobs, opts.BatchSize)
+		if len(completions) > 0 {
+			if err := w.completeSuccessfulJobs(ctx, completions); err != nil {
 				completionErrors = append(completionErrors, err)
 			} else {
-				result.Completed += len(batch)
+				result.Completed += len(completions)
 			}
 		}
 		if !open {
@@ -333,27 +355,6 @@ func (w *QueueWorker) completeSuccessfulJobs(ctx context.Context, jobs []Claimed
 		Items: jobs,
 	})
 	return err
-}
-
-func runConcurrent(jobs []FlowRecord, concurrency int, fn func(FlowRecord)) {
-	if concurrency <= 1 || len(jobs) <= 1 {
-		for _, job := range jobs {
-			fn(job)
-		}
-		return
-	}
-	sem := make(chan struct{}, concurrency)
-	var wg sync.WaitGroup
-	for _, job := range jobs {
-		sem <- struct{}{}
-		wg.Add(1)
-		go func(job FlowRecord) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			fn(job)
-		}(job)
-	}
-	wg.Wait()
 }
 
 func errorPayload(err error) map[string]string {

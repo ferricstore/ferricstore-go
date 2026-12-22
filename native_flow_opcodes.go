@@ -76,4 +76,6 @@ const (
 	nativeOpFlowPushCredit         = 0x025E
 	nativeOpFlowPushUnsubscribe    = 0x025F
 	nativeOpFlowPushBatch          = 0x0260
+	nativeOpFlowRelease            = 0x0261
+	nativeOpFlowReleaseMany        = 0x0262
 )

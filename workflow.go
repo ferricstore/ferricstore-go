@@ -244,6 +244,8 @@ type WorkflowWorkerResult struct {
 	Claimed    int
 	Applied    int
 	ClaimCalls int
+	// Released counts the Flows handed back with no attempt spent.
+	Released int
 }
 
 type WorkflowWorker struct {
@@ -252,7 +254,12 @@ type WorkflowWorker struct {
 	Options  WorkerOptions
 }
 
+// RunOnce claims one batch of each state, runs its handlers and applies their outcomes.
 func (w *WorkflowWorker) RunOnce(ctx context.Context) (WorkflowWorkerResult, error) {
+	return w.runOnce(ctx, nil)
+}
+
+func (w *WorkflowWorker) runOnce(ctx context.Context, drain *workerDrain) (WorkflowWorkerResult, error) {
 	if w.workflow.configurationErr != nil {
 		return WorkflowWorkerResult{}, w.workflow.configurationErr
 	}
@@ -280,6 +287,9 @@ func (w *WorkflowWorker) RunOnce(ctx context.Context) (WorkflowWorkerResult, err
 	}
 	result := WorkflowWorkerResult{}
 	for _, stateName := range opts.States {
+		if drain.draining() {
+			break
+		}
 		handler := w.workflow.handlers[stateName]
 
 		jobs, err := w.workflow.client.ClaimDue(ctx, ClaimDueOptions{
@@ -306,202 +316,42 @@ func (w *WorkflowWorker) RunOnce(ctx context.Context) (WorkflowWorkerResult, err
 
 		var mu sync.Mutex
 		var firstErr error
-		recordErr := func(err error) {
-			if err == nil {
-				return
-			}
+		count := func(counter *int, by int, err error) {
 			mu.Lock()
 			defer mu.Unlock()
+			*counter += by
 			if firstErr == nil {
 				firstErr = err
 			}
 		}
-		run := func(job FlowRecord) {
-			if err := w.apply(ctx, job, stateName, handler, opts.ErrorPolicy); err != nil {
-				recordErr(err)
-				return
-			}
-			mu.Lock()
-			defer mu.Unlock()
-			result.Applied++
+		release := func(claims []ClaimedItem, outcome ReleaseResult) {
+			released, err := releaseClaims(ctx, w.workflow.client, claims, outcome)
+			count(&result.Released, released, err)
 		}
-		runConcurrent(jobs, opts.Concurrency, run)
+		batch := &heldBatch{
+			drain:    drain,
+			workflow: true,
+			handle: func(handlerCtx context.Context, job *heldJob) func() {
+				handled := w.invoke(handlerCtx, job, stateName, handler)
+				return func() {
+					if outcome, ok := handled.release(); ok {
+						release([]ClaimedItem{job.claim()}, outcome)
+					} else if err := w.applyHandled(ctx, handled, opts.ErrorPolicy); err != nil {
+						count(&result.Applied, 0, err)
+					} else {
+						count(&result.Applied, 1, nil)
+					}
+				}
+			},
+			release: release,
+		}
+		batch.hold(jobs)
+		batch.run(ctx, opts.Concurrency)
 		if firstErr != nil {
 			return result, firstErr
 		}
 	}
 	return result, nil
-}
-
-func (w *WorkflowWorker) apply(
-	ctx context.Context,
-	job FlowRecord,
-	stateName string,
-	handler WorkflowHandler,
-	errorPolicy ErrorPolicy,
-) error {
-	workflowCtx := WorkflowContext{
-		Client:    w.workflow.client,
-		Job:       job,
-		StateName: stateName,
-		state:     newWorkflowContextState(job),
-	}
-	outcome, err := invokeWorkflowHandler(
-		handler,
-		ctx,
-		workflowCtx,
-	)
-	// Context durable operations rotate the lease and fencing token. Always use
-	// the most recent claim for error policy handling and outcome validation.
-	job = workflowCtx.currentJob()
-	if uncertain := workflowCtx.uncertainty(); uncertain != nil {
-		// A successful commit may be hidden behind this transport/response
-		// failure. Applying an error policy or handler outcome with the old claim
-		// would be a second, stale mutation; recovery must inspect or reclaim.
-		return uncertain
-	}
-	if err != nil {
-		if errorPolicy == ErrorPolicyReturn {
-			return err
-		}
-		if errorPolicy == ErrorPolicyFail {
-			_, failErr := w.workflow.client.Fail(ctx, FailOptions{
-				ID:           job.ID,
-				LeaseToken:   job.LeaseToken,
-				FencingToken: job.FencingToken,
-				PartitionKey: job.PartitionKey,
-				Error:        errorPayload(err),
-			})
-			return failErr
-		}
-		_, retryErr := w.workflow.client.Retry(ctx, RetryOptions{
-			ID:           job.ID,
-			LeaseToken:   job.LeaseToken,
-			FencingToken: job.FencingToken,
-			PartitionKey: job.PartitionKey,
-			Error:        errorPayload(err),
-		})
-		return retryErr
-	}
-	outcome, err = workflowOutcomeValue(outcome)
-	if err != nil {
-		return err
-	}
-	switch value := outcome.(type) {
-	case TransitionResult:
-		if isFIFOStatePolicy(w.workflow.statePolicies[value.ToState]) {
-			if job.PartitionKey == "" {
-				return errors.New("partition key is required for fifo state")
-			}
-			if value.Priority != nil {
-				return errors.New("priority is not supported for fifo state")
-			}
-		}
-		_, err = w.workflow.client.Transition(ctx, TransitionOptions{
-			ID:           job.ID,
-			FromState:    job.State,
-			ToState:      value.ToState,
-			LeaseToken:   job.LeaseToken,
-			FencingToken: job.FencingToken,
-			PartitionKey: job.PartitionKey,
-			Payload:      value.Payload,
-			RunAtMS:      value.RunAtMS,
-			Priority:     value.Priority,
-			StateMeta:    value.StateMeta,
-			NamedValues:  value.NamedValues,
-		})
-	case CompleteResult:
-		_, err = w.workflow.client.Complete(ctx, CompleteOptions{
-			ID:           job.ID,
-			LeaseToken:   job.LeaseToken,
-			FencingToken: job.FencingToken,
-			PartitionKey: job.PartitionKey,
-			Result:       value.Result,
-			Payload:      value.Payload,
-			TTLMS:        value.TTLMS,
-			StateMeta:    value.StateMeta,
-			NamedValues:  value.NamedValues,
-		})
-	case RetryResult:
-		_, err = w.workflow.client.Retry(ctx, RetryOptions{
-			ID:               job.ID,
-			LeaseToken:       job.LeaseToken,
-			FencingToken:     job.FencingToken,
-			PartitionKey:     job.PartitionKey,
-			Error:            value.Error,
-			Payload:          value.Payload,
-			RunAtMS:          value.RunAtMS,
-			StateMeta:        value.StateMeta,
-			AttributesMerge:  value.AttributesMerge,
-			AttributesDelete: value.AttributesDelete,
-		})
-	case FailResult:
-		_, err = w.workflow.client.Fail(ctx, FailOptions{
-			ID:           job.ID,
-			LeaseToken:   job.LeaseToken,
-			FencingToken: job.FencingToken,
-			PartitionKey: job.PartitionKey,
-			Error:        value.Error,
-			Payload:      value.Payload,
-			TTLMS:        value.TTLMS,
-			StateMeta:    value.StateMeta,
-			NamedValues:  value.NamedValues,
-		})
-	case WaitForChildrenResult:
-		err = w.applyWaitForChildren(ctx, job, value)
-	case AppliedOutcome:
-		if err = value.validate(job); err == nil {
-			// STEP_CONTINUE renews the claim so a handler can chain more durable
-			// operations. Returning AppliedOutcome means the handler is finished;
-			// release that refreshed claim into its logical run state so it does
-			// not retain worker capacity until lease expiry.
-			_, err = w.workflow.client.Transition(ctx, TransitionOptions{
-				ID:           value.claim.ID,
-				FromState:    value.claim.State,
-				ToState:      value.claim.RunState,
-				LeaseToken:   value.claim.LeaseToken,
-				FencingToken: value.claim.FencingToken,
-				PartitionKey: value.claim.PartitionKey,
-			})
-		}
-	default:
-		err = errors.New("workflow handler returned nil or unknown outcome")
-	}
-	return err
-}
-
-func workflowOutcomeValue(outcome Outcome) (Outcome, error) {
-	switch value := outcome.(type) {
-	case *TransitionResult:
-		if value != nil {
-			return *value, nil
-		}
-	case *CompleteResult:
-		if value != nil {
-			return *value, nil
-		}
-	case *RetryResult:
-		if value != nil {
-			return *value, nil
-		}
-	case *FailResult:
-		if value != nil {
-			return *value, nil
-		}
-	case *AppliedOutcome:
-		if value != nil {
-			return *value, nil
-		}
-	case *WaitForChildrenResult:
-		if value != nil {
-			return *value, nil
-		}
-	default:
-		if outcome != nil {
-			return outcome, nil
-		}
-	}
-	return nil, errors.New("workflow handler returned nil or unknown outcome")
 }
 
 func isFIFOStatePolicy(policy FlowStatePolicy) bool {

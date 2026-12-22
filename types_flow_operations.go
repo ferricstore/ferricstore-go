@@ -72,6 +72,9 @@ type SearchOptions struct {
 
 type PolicyOptions struct {
 	MaxActiveMS any
+	// MaxReleases is how often a Flow may be released, 0 to 1,000,000; past it
+	// a release counts as a retry. Nil keeps the server's value, 100 at first.
+	MaxReleases *int64
 	Retry       *RetryPolicy
 	States      map[string]RetryPolicy
 	// Replace requests a complete policy replacement. Nil keeps the server's

@@ -135,6 +135,11 @@ func putFlowPolicyOption(payload, policy, retry, retention map[string]any, token
 			return errors.New("ERR flow max_active_ms is type-level only")
 		}
 		payload["max_active_ms"] = value
+	case "MAX_RELEASES":
+		if stateScoped {
+			return errors.New("ERR flow max_releases is type-level only")
+		}
+		payload["max_releases"] = value
 	case "MODE":
 		if !stateScoped {
 			return errors.New("ERR flow state mode is state-level only")

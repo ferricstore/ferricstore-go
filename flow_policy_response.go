@@ -40,6 +40,10 @@ func decodePolicySnapshot(value any, expectedType, expectedState string) (Policy
 	if err != nil {
 		return PolicySnapshot{}, fmt.Errorf("decode Flow policy max_active_ms: %w", err)
 	}
+	maxReleases, err := optionalResponseInt64(policy, "max_releases")
+	if err != nil {
+		return PolicySnapshot{}, fmt.Errorf("decode Flow policy max_releases: %w", err)
+	}
 	retry, err := decodePolicyMap(policy["retry"], "retry")
 	if err != nil {
 		return PolicySnapshot{}, err
@@ -64,7 +68,7 @@ func decodePolicySnapshot(value any, expectedType, expectedState string) (Policy
 	if err != nil {
 		return PolicySnapshot{}, err
 	}
-	return PolicySnapshot{
+	snapshot := PolicySnapshot{
 		Type:              flowType,
 		State:             state,
 		Generation:        generation,
@@ -78,7 +82,11 @@ func decodePolicySnapshot(value any, expectedType, expectedState string) (Policy
 		Governance:        governance,
 		States:            states,
 		Raw:               policy,
-	}, nil
+	}
+	if policy["max_releases"] != nil {
+		snapshot.MaxReleases = &maxReleases
+	}
+	return snapshot, nil
 }
 
 func normalizedPolicyMap(value any) (map[string]any, error) {
