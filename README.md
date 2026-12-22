@@ -429,6 +429,32 @@ handle := worker.Start(ctx, time.Second)
 defer handle.Stop()
 ```
 
+### Shutting down
+
+`Stop` cancels running handlers, and their Flows wait for their leases to run
+out. With ferricstore2 0.2.11 or newer, `Drain` hands them back instead, with
+no attempt spent:
+
+```go
+signals, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+defer stop()
+
+// Not the signal's context: a drain needs handlers to keep running.
+handle := worker.Start(context.Background(), time.Second)
+<-signals.Done()
+result, err := handle.Drain(ferricstore.DrainOptions{Timeout: 25 * time.Second, Reason: "deploy"})
+```
+
+No more Flows are claimed. Claimed Flows whose handler has not started are
+released at once, and running handlers may finish. When the time is up, their
+contexts are canceled and those Flows are released too; what such a handler
+still returns is ignored.
+
+A handler that cannot do its Flow now can hand it back itself with
+`return ferricstore.ReleaseWith("wrong model")`; set `RunAtMS` on the result to
+delay the next claim. The policy's `MaxReleases` (100 unless set) limits how
+often: a release past it counts as a retry.
+
 FIFO Flow state policy is opt-in per state:
 
 ```go

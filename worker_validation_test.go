@@ -1,6 +1,7 @@
 package ferricstore
 
 import (
+	"context"
 	"math"
 	"strconv"
 	"sync/atomic"
@@ -20,13 +21,15 @@ func TestFirstDuplicateStringLargeInput(t *testing.T) {
 	}
 }
 
-func TestRunConcurrentBoundsSemaphoreToAvailableJobs(t *testing.T) {
+func TestHeldBatchBoundsItsWorkersToAvailableJobs(t *testing.T) {
 	jobs := []FlowRecord{{ID: "first"}, {ID: "second"}}
 	var calls atomic.Int64
 
-	runConcurrent(jobs, math.MaxInt, func(FlowRecord) {
-		calls.Add(1)
-	})
+	batch := &heldBatch{handle: func(context.Context, *heldJob) func() {
+		return func() { calls.Add(1) }
+	}}
+	batch.hold(jobs)
+	batch.run(context.Background(), math.MaxInt)
 
 	if got := calls.Load(); got != int64(len(jobs)) {
 		t.Fatalf("handler calls = %d; want %d", got, len(jobs))

@@ -23,7 +23,7 @@ FerricStore owns persistence. The Go SDK does not introduce another database, OR
 The SDK sends FerricStore commands over the native binary protocol and decodes structured responses. This is intentionally close to the protocol so high-throughput paths can use:
 
 - compact native KV `SET`/`GET` pipeline payloads
-- `CreateMany`, `CompleteMany`, `TransitionMany`, `RetryMany`, `FailMany`, `CancelMany`
+- `CreateMany`, `CompleteMany`, `TransitionMany`, `RetryMany`, `ReleaseMany`, `FailMany`, `CancelMany`
 - `Pipeline`
 - bounded `BufferedExecutor` queues with explicit command/retained-byte limits
 - `AutoBatchExecutor` and `NewAutoBatchClient`
@@ -42,7 +42,7 @@ Workers use goroutines for handler concurrency:
 
 Applications can either call `RunOnce` from their own loop or use the built-in
 `RunForever`/`Start` lifecycle helpers. A started worker is controlled through
-its handle's `Stop`, `Join`, and `Stats` methods, while `context.Context`
+its handle's `Drain`, `Stop`, `Join`, and `Stats` methods, while `context.Context`
 continues to provide parent cancellation and shutdown propagation.
 
 ## Codecs

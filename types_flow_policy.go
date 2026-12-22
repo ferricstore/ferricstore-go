@@ -10,6 +10,7 @@ type PolicySnapshot struct {
 	Version           any
 	Mode              FlowStateMode
 	MaxActiveMS       *int64
+	MaxReleases       *int64
 	Retry             map[string]any
 	Retention         map[string]any
 	IndexedAttributes []string

@@ -34,7 +34,7 @@ func flowRoutingKey(name string, args []any) (any, bool) {
 		return flowLogicalPartitionRoutingKey(flowArgs[0])
 	}
 	switch name {
-	case "FLOW.CREATE_MANY", "FLOW.COMPLETE_MANY", "FLOW.TRANSITION_MANY", "FLOW.RETRY_MANY", "FLOW.FAIL_MANY", "FLOW.CANCEL_MANY":
+	case "FLOW.CREATE_MANY", "FLOW.COMPLETE_MANY", "FLOW.TRANSITION_MANY", "FLOW.RETRY_MANY", "FLOW.RELEASE_MANY", "FLOW.FAIL_MANY", "FLOW.CANCEL_MANY":
 		partition := flowArgs[0]
 		if !isRouteKey(partition) {
 			return nil, false
@@ -153,7 +153,7 @@ func flowOptionStart(name string) int {
 		return 0
 	case "FLOW.ATTRIBUTE_VALUES":
 		return 2
-	case "FLOW.EXTEND_LEASE", "FLOW.COMPLETE", "FLOW.RETRY", "FLOW.FAIL":
+	case "FLOW.EXTEND_LEASE", "FLOW.COMPLETE", "FLOW.RETRY", "FLOW.RELEASE", "FLOW.FAIL":
 		return 2
 	case "FLOW.TRANSITION":
 		return 3
