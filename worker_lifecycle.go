@@ -2,6 +2,7 @@ package ferricstore
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 )
@@ -23,7 +24,7 @@ func (w *QueueWorker) RunForever(ctx context.Context, interval time.Duration) (Q
 		result, err := w.RunOnce(ctx)
 		total.add(result)
 		if err != nil {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil && !errors.Is(err, ErrDurableMutationUncertain) {
 				return total, nil
 			}
 			return total, err
@@ -57,7 +58,7 @@ func (w *QueueWorker) Start(ctx context.Context, interval time.Duration) *QueueW
 			result, err := w.runOnce(ctx, handle.drain)
 			handle.add(result)
 			if err != nil {
-				if ctx.Err() != nil {
+				if ctx.Err() != nil && !errors.Is(err, ErrDurableMutationUncertain) && (!handle.drain.draining() || isOnlyContextError(err)) {
 					return
 				}
 				handle.setError(err)
@@ -156,7 +157,7 @@ func (w *WorkflowWorker) RunForever(ctx context.Context, interval time.Duration)
 		result, err := w.RunOnce(ctx)
 		total.add(result)
 		if err != nil {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil && !errors.Is(err, ErrDurableMutationUncertain) {
 				return total, nil
 			}
 			return total, err
@@ -190,7 +191,7 @@ func (w *WorkflowWorker) Start(ctx context.Context, interval time.Duration) *Wor
 			result, err := w.runOnce(ctx, handle.drain)
 			handle.add(result)
 			if err != nil {
-				if ctx.Err() != nil {
+				if ctx.Err() != nil && !errors.Is(err, ErrDurableMutationUncertain) && (!handle.drain.draining() || isOnlyContextError(err)) {
 					return
 				}
 				handle.setError(err)
@@ -290,4 +291,26 @@ func normalizeWorkerContext(ctx context.Context) context.Context {
 		return context.Background()
 	}
 	return ctx
+}
+
+func isOnlyContextError(err error) bool {
+	var drainErr *drainReleaseError
+	if err == nil || errors.Is(err, ErrDurableMutationUncertain) || errors.As(err, &drainErr) {
+		return false
+	}
+	for current := err; current != nil; current = errors.Unwrap(current) {
+		if joined, ok := current.(interface{ Unwrap() []error }); ok {
+			errs := joined.Unwrap()
+			if len(errs) == 0 {
+				return false
+			}
+			for _, inner := range errs {
+				if !isOnlyContextError(inner) {
+					return false
+				}
+			}
+			return true
+		}
+	}
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }

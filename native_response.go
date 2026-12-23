@@ -186,6 +186,8 @@ func (e *NativeExecutor) closeConnLocked() error {
 	e.reader = nil
 	e.writer = nil
 	e.flow = nil
+	e.responseCodecs = nativeResponseCodecs{}
+	e.claimPreference = false
 	if e.connectionDone != nil {
 		close(e.connectionDone)
 		e.connectionDone = nil

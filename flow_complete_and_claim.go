@@ -121,13 +121,6 @@ func (c *Client) tryCompleteAndClaimFused(ctx context.Context, opt CompleteAndCl
 	if c.currentLegacySession() != nil {
 		return CompleteAndClaimResult{}, false, nil
 	}
-	supported, err := native.advertisesCompactCodec(ctx, nativeOpFlowCompleteAndClaim, nativeCodecFlowCompleteAndClaim)
-	if err == nil && supported {
-		supported, err = native.readsCompactClaim(ctx, opt.Claim)
-	}
-	if err != nil || !supported {
-		return CompleteAndClaimResult{}, false, err
-	}
 	complete, err := compactCompleteManyPayload(opt.Complete, valueOrNow(opt.Complete.NowMS))
 	if err != nil {
 		return CompleteAndClaimResult{}, false, err
@@ -136,7 +129,16 @@ func (c *Client) tryCompleteAndClaimFused(ctx context.Context, opt CompleteAndCl
 	claim := compactClaimDuePayload(opt.Claim, leaseMS, limit)
 	payload := nativeFlowCompleteAndClaimPayload{complete: complete, claim: claim}
 	budget := nativeBlockingMillisecondsBudget(claim.blockMS)
-	value, err := native.requestWithBudget(ctx, nativeOpFlowCompleteAndClaim, nativeAutoLaneID, payload, nativeFlagCustomPayload, budget)
+	value, err := native.requestWithBudgetAndCapability(
+		ctx, nativeOpFlowCompleteAndClaim, nativeAutoLaneID, payload, nativeFlagCustomPayload, budget,
+		func(e *NativeExecutor) bool {
+			return e.advertisesCompactCodecLocked(nativeOpFlowCompleteAndClaim, nativeCodecFlowCompleteAndClaim) &&
+				e.readsCompactClaimLocked(opt.Claim)
+		},
+	)
+	if errors.Is(err, errNativeCompactUnsupported) {
+		return CompleteAndClaimResult{}, false, nil
+	}
 	if err != nil {
 		return CompleteAndClaimResult{}, true, err
 	}

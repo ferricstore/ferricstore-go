@@ -95,6 +95,9 @@ type heldJob struct {
 	phase  heldPhase
 	// state follows the lease of a workflow job, which a durable step renews.
 	state *workflowContextState
+	// takenClaim is the claim take() handed back during drain when takenByDrain is true.
+	takenClaim   ClaimedItem
+	takenByDrain bool
 }
 
 func (j *heldJob) claim() ClaimedItem {
@@ -122,6 +125,11 @@ type heldBatch struct {
 	handle func(context.Context, *heldJob) func()
 	// release hands claims back for a drain.
 	release func([]ClaimedItem, ReleaseResult)
+	// releaseAdopted issues a best-effort release for a refreshed workflow
+	// lease adopted after take() already read an older claim.
+	releaseAdopted func(ClaimedItem, ReleaseResult)
+	// onErr records drain-time errors (such as ErrDurableMutationUncertain).
+	onErr func(error)
 
 	mu      sync.Mutex
 	jobs    []heldJob
@@ -163,9 +171,12 @@ func (b *heldBatch) run(ctx context.Context, concurrency int) {
 func (b *heldBatch) work(ctx context.Context) {
 	for job := b.start(); job != nil; job = b.start() {
 		settle := b.handle(ctx, job)
-		if b.finish(job) {
+		owned, adopted, releaseAdopted := b.finish(job)
+		if owned {
 			settle()
 			b.settled.Done()
+		} else if releaseAdopted && b.releaseAdopted != nil {
+			b.releaseAdopted(adopted, ReleaseResult{Reason: b.drain.reason})
 		}
 	}
 }
@@ -186,15 +197,30 @@ func (b *heldBatch) start() *heldJob {
 	return job
 }
 
-// finish reports whether the job is still the worker's to settle.
-func (b *heldBatch) finish(job *heldJob) bool {
+// finish reports whether the job is still the worker's to settle. When a drain
+// already took a workflow job before a durable step adopted a refreshed claim,
+// finish returns that claim for a best-effort release so rotated leases are
+// not leaked.
+func (b *heldBatch) finish(job *heldJob) (owned bool, adopted ClaimedItem, releaseAdopted bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if job.phase != heldRunning {
-		return false
+	if job.phase == heldRunning {
+		job.phase = heldSettled
+		return true, ClaimedItem{}, false
 	}
-	job.phase = heldSettled
-	return true
+	if job.state == nil || !job.takenByDrain {
+		return false, ClaimedItem{}, false
+	}
+	record, uncertain := job.state.snapshotWithUncertainty()
+	if uncertain != nil {
+		return false, ClaimedItem{}, false
+	}
+	current := claimedItem(record)
+	if current.FencingToken > job.takenClaim.FencingToken ||
+		(current.LeaseToken != "" && current.LeaseToken != job.takenClaim.LeaseToken) {
+		return false, current, true
+	}
+	return false, ClaimedItem{}, false
 }
 
 // watch hands back what has not started as a drain begins, and what still
@@ -215,23 +241,50 @@ func (b *heldBatch) watch(done <-chan struct{}, cancel context.CancelFunc) {
 }
 
 func (b *heldBatch) handBack(phase heldPhase) {
-	claims := b.take(phase)
-	if len(claims) == 0 {
+	claims, errs, taken := b.take(phase)
+	if taken == 0 {
 		return
 	}
-	b.release(claims, ReleaseResult{Reason: b.drain.reason})
-	b.settled.Add(-len(claims))
+	if b.onErr != nil {
+		for _, err := range errs {
+			b.onErr(err)
+		}
+	}
+	if len(claims) > 0 {
+		b.release(claims, ReleaseResult{Reason: b.drain.reason})
+	}
+	b.settled.Add(-taken)
 }
 
-func (b *heldBatch) take(phase heldPhase) []ClaimedItem {
+func (b *heldBatch) take(phase heldPhase) ([]ClaimedItem, []error, int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var claims []ClaimedItem
+	var errs []error
+	taken := 0
 	for index := range b.jobs {
-		if job := &b.jobs[index]; job.phase == phase {
-			job.phase = heldSettled
-			claims = append(claims, job.claim())
+		job := &b.jobs[index]
+		if job.phase != phase {
+			continue
 		}
+		job.phase = heldSettled
+		taken++
+		if job.state != nil {
+			record, uncertain := job.state.snapshotWithUncertainty()
+			if uncertain != nil {
+				errs = append(errs, uncertain)
+				continue
+			}
+			claim := claimedItem(record)
+			job.takenClaim = claim
+			job.takenByDrain = true
+			claims = append(claims, claim)
+			continue
+		}
+		claim := claimedItem(job.record)
+		job.takenClaim = claim
+		job.takenByDrain = true
+		claims = append(claims, claim)
 	}
-	return claims
+	return claims, errs, taken
 }

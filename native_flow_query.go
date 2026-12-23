@@ -68,7 +68,11 @@ func appendFlowQueryOptions(payload map[string]any, args []any, shape nativeFlow
 				return false, fmt.Errorf("FLOW read %s requires a count", token)
 			}
 			count, err := responseInt64(args[index+1], nil)
-			if err != nil || count <= 0 || count > int64(len(args)-index-2) {
+			minCount := int64(0)
+			if token == "PARTITIONS" {
+				minCount = 1
+			}
+			if err != nil || count < minCount || count > int64(len(args)-index-2) {
 				return false, fmt.Errorf("FLOW read %s has invalid count", token)
 			}
 			partitions := make([]string, int(count))

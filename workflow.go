@@ -322,13 +322,9 @@ func (w *WorkflowWorker) runOnce(ctx context.Context, drain *workerDrain) (Workf
 			mu.Lock()
 			defer mu.Unlock()
 			*counter += by
-			if firstErr == nil {
+			if err != nil && (firstErr == nil || (isOnlyContextError(firstErr) && !isOnlyContextError(err))) {
 				firstErr = err
 			}
-		}
-		release := func(claims []ClaimedItem, outcome ReleaseResult) {
-			released, err := releaseClaims(ctx, w.workflow.client, claims, outcome)
-			count(&result.Released, released, err)
 		}
 		batch := &heldBatch{
 			drain:    drain,
@@ -337,7 +333,8 @@ func (w *WorkflowWorker) runOnce(ctx context.Context, drain *workerDrain) (Workf
 				handled := w.invoke(handlerCtx, job, stateName, handler)
 				return func() {
 					if outcome, ok := handled.release(); ok {
-						release([]ClaimedItem{job.claim()}, outcome)
+						released, err := releaseClaims(ctx, w.workflow.client, []ClaimedItem{job.claim()}, outcome)
+						count(&result.Released, released, err)
 					} else if err := w.applyHandled(ctx, handled, opts.ErrorPolicy); err != nil {
 						count(&result.Applied, 0, err)
 					} else {
@@ -345,12 +342,24 @@ func (w *WorkflowWorker) runOnce(ctx context.Context, drain *workerDrain) (Workf
 					}
 				}
 			},
-			release: release,
+			release: func(claims []ClaimedItem, outcome ReleaseResult) {
+				released, err := releaseDrainClaims(ctx, w.workflow.client, claims, outcome)
+				count(&result.Released, released, err)
+			},
+			releaseAdopted: func(claim ClaimedItem, outcome ReleaseResult) {
+				_, _ = releaseDrainClaims(ctx, w.workflow.client, []ClaimedItem{claim}, outcome)
+			},
+			onErr: func(err error) {
+				count(&result.Applied, 0, err)
+			},
 		}
 		batch.hold(jobs)
 		batch.run(ctx, opts.Concurrency)
-		if firstErr != nil {
-			return result, firstErr
+		mu.Lock()
+		batchErr := firstErr
+		mu.Unlock()
+		if batchErr != nil {
+			return result, batchErr
 		}
 	}
 	return result, nil

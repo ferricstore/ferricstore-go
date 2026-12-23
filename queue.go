@@ -189,7 +189,7 @@ func (w *QueueWorker) runOnce(ctx context.Context, drain *workerDrain) (QueueWor
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		if firstErr == nil {
+		if firstErr == nil || (isOnlyContextError(firstErr) && !isOnlyContextError(err)) {
 			firstErr = err
 		}
 	}
@@ -248,7 +248,7 @@ func (w *QueueWorker) runOnce(ctx context.Context, drain *workerDrain) (QueueWor
 			return func() { settle(job.record, handlerErr) }
 		},
 		release: func(claims []ClaimedItem, outcome ReleaseResult) {
-			released, err := releaseClaims(ctx, w.client, claims, outcome)
+			released, err := releaseDrainClaims(ctx, w.client, claims, outcome)
 			count(&result.Released, released, err)
 		},
 	}

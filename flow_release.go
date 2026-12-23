@@ -5,12 +5,28 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 const (
-	maxFlowReleaseReasonBytes = 64
-	maxFlowPolicyReleases     = int64(1_000_000)
+	maxFlowReleaseReasonBytes  = 64
+	maxFlowPolicyReleases      = int64(1_000_000)
+	defaultDrainReleaseTimeout = 30 * time.Second
 )
+
+var drainReleaseTimeout = defaultDrainReleaseTimeout
+
+type drainReleaseError struct {
+	cause error
+}
+
+func (e *drainReleaseError) Error() string {
+	return e.cause.Error()
+}
+
+func (e *drainReleaseError) Unwrap() error {
+	return e.cause
+}
 
 // ReleaseOptions hands one leased Flow back.
 type ReleaseOptions struct {
@@ -185,11 +201,25 @@ func releasedItems(value any, items []ClaimedItem) (int, error) {
 	return len(items), nil
 }
 
+// releaseDrainClaims hands a worker's claims back for a drain. It detaches
+// cancellation from ctx so drain releases can complete even if the worker's
+// context ends, while bounding the RPC with an explicit timeout.
+func releaseDrainClaims(ctx context.Context, client *Client, items []ClaimedItem, outcome ReleaseResult) (int, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainReleaseTimeout)
+	defer cancel()
+	released, err := releaseClaims(releaseCtx, client, items, outcome)
+	if err != nil {
+		return released, &drainReleaseError{cause: err}
+	}
+	return released, nil
+}
+
 // releaseClaims hands a worker's claims back and counts those that were still
-// its own. A lease that is gone needs nothing more. The release is sent even
-// when the worker's context has ended.
+// its own. A lease that is gone needs nothing more.
 func releaseClaims(ctx context.Context, client *Client, items []ClaimedItem, outcome ReleaseResult) (int, error) {
-	ctx = context.WithoutCancel(ctx)
 	if len(items) == 1 {
 		item := items[0]
 		err := client.Release(ctx, ReleaseOptions{

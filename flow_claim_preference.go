@@ -1,8 +1,8 @@
 package ferricstore
 
 import (
-	"context"
 	"errors"
+	"fmt"
 	"math"
 )
 
@@ -14,6 +14,9 @@ var ErrClaimPreferenceUnsupported = errors.New("ferricstore server does not supp
 func validateClaimPreference(partitions []string, windowMS int64) error {
 	if windowMS < 0 {
 		return errors.New("flow prefer window milliseconds must be positive")
+	}
+	if windowMS > maxBlockingTimeoutMS {
+		return fmt.Errorf("flow prefer window milliseconds must be at most %d", maxBlockingTimeoutMS)
 	}
 	return validateClaimStrings("preferred partitions", partitions)
 }
@@ -46,19 +49,11 @@ func validateWorkerPreference(opts WorkerOptions) error {
 	return validateClaimPreference(opts.PreferPartitions, opts.PreferWindowMS)
 }
 
-// readsCompactClaim reports whether the server reads opt's compact form. One
-// that cannot prefer partitions gets the map form, which it refuses by the
-// option's name.
-func (e *NativeExecutor) readsCompactClaim(ctx context.Context, opt ClaimDueOptions) (bool, error) {
-	if len(opt.PreferPartitions) == 0 {
-		return true, nil
-	}
-	if err := e.ensureConnectedLocked(ctx); err != nil {
-		return false, err
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.claimPreference, nil
+// readsCompactClaimLocked reports whether the connected server reads opt's
+// compact form. One that cannot prefer partitions gets the map form, which it
+// refuses by the option's name. Caller must hold e.mu.
+func (e *NativeExecutor) readsCompactClaimLocked(opt ClaimDueOptions) bool {
+	return len(opt.PreferPartitions) == 0 || e.claimPreference
 }
 
 // writePreference ends a compact claim whose partition mode carries

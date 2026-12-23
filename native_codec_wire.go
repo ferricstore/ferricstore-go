@@ -123,6 +123,10 @@ func (s *nativeEncodeState) enter(value any, depth int) (func(), error) {
 }
 
 func nativeEncodeIdentity(value any) (nativeEncodeVisit, bool) {
+	switch value.(type) {
+	case nil, bool, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64, string, []byte, []string:
+		return nativeEncodeVisit{}, false
+	}
 	rv := reflect.ValueOf(value)
 	for rv.IsValid() && rv.Kind() == reflect.Interface {
 		if rv.IsNil() {
@@ -205,6 +209,8 @@ func writeNativeValue(buf *nativeEncodeBuffer, value any, state *nativeEncodeSta
 		return writeNativeString(buf, v)
 	case []byte:
 		return writeNativeBytes(buf, v)
+	case []string:
+		return writeNativeStringSlice(buf, v, state, depth)
 	case nativeMGetPayload:
 		return writeNativeMGetPayload(buf, v, state, depth)
 	case nativeMSetPayload:
@@ -323,53 +329,6 @@ func writeNativeMSetPayload(buf *nativeEncodeBuffer, payload nativeMSetPayload, 
 	return nil
 }
 
-func writeNativeKeyValueCommandPayload(
-	buf *nativeEncodeBuffer,
-	payload nativeKeyValueCommandPayload,
-	state *nativeEncodeState,
-	depth int,
-) error {
-	if len(payload.keys) != len(payload.values) {
-		return fmt.Errorf("ferricstore native %s payload has %d keys and %d values", payload.command, len(payload.keys), len(payload.values))
-	}
-	if err := ensureNativeEncodeContainerBudget("map", 2, state.remaining); err != nil {
-		return err
-	}
-	if err := writeNativeContainerHeader(buf, 6, 2); err != nil {
-		return err
-	}
-	if err := writeNativeMapKey(buf, "command"); err != nil {
-		return err
-	}
-	if err := writeNativeValue(buf, payload.command, state, depth+1); err != nil {
-		return err
-	}
-	if err := writeNativeMapKey(buf, "args"); err != nil {
-		return err
-	}
-	count := 2 * len(payload.keys)
-	leave, err := state.enter(payload, depth+1)
-	if err != nil {
-		return err
-	}
-	defer leave()
-	if err := ensureNativeEncodeContainerBudget("array", count, state.remaining); err != nil {
-		return err
-	}
-	if err := writeNativeContainerHeader(buf, 5, count); err != nil {
-		return err
-	}
-	for index, key := range payload.keys {
-		if err := writeNativeValue(buf, key, state, depth+2); err != nil {
-			return err
-		}
-		if err := writeNativeValue(buf, payload.values[index], state, depth+2); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func writeNativeMapKey(buf *nativeEncodeBuffer, key string) error {
 	if uint64(len(key)) > math.MaxUint32 {
 		return errors.New("ferricstore native map key is too large")
@@ -460,6 +419,28 @@ func writeNativeArray(buf *nativeEncodeBuffer, values []any, state *nativeEncode
 	}
 	for _, value := range values {
 		if err := writeNativeValue(buf, value, state, depth+1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeNativeStringSlice(buf *nativeEncodeBuffer, values []string, state *nativeEncodeState, depth int) error {
+	if uint64(len(values)) > math.MaxUint32 {
+		return errors.New("ferricstore native array is too large")
+	}
+	if err := ensureNativeEncodeContainerBudget("array", len(values), state.remaining); err != nil {
+		return err
+	}
+	if len(values) > 0 && depth+1 > nativeMaxEncodeDepth {
+		return fmt.Errorf("ferricstore native request exceeds maximum nesting depth %d", nativeMaxEncodeDepth)
+	}
+	state.remaining -= len(values)
+	if err := writeNativeContainerHeader(buf, 5, len(values)); err != nil {
+		return err
+	}
+	for _, value := range values {
+		if err := writeNativeString(buf, value); err != nil {
 			return err
 		}
 	}
