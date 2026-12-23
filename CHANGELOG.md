@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.19.0 - 2026-12-23
+
 - Release claimed Flows (ferricstore2 0.2.11 or newer): `Client.Release` and
   `Client.ReleaseMany` hand leased Flows back with no attempt spent, with an
   optional `RunAtMS` and a `Reason` of up to 64 bytes. A handler does the same
@@ -22,6 +24,19 @@
   changes sets `PreferPartitionsFunc`. `CompleteAndClaim` and
   `OpenPushSubscription` take both too. Older servers refuse a claim that
   prefers.
+- Harden claim preference failover and validation: reset negotiated
+  `claim_preference` and response codecs on disconnect so `ClaimDue`,
+  `Reclaim`, and `CompleteAndClaim` fall back cleanly after reconnecting to
+  pre-0.2.12 servers; enforce `PreferWindowMS` upper bound (`4294967295`) even
+  when preferences are empty or dynamic; and allow `PREFER_PARTITIONS 0` in
+  native typed-map query option parsing.
+- Harden worker drain and `ReleaseWith` semantics: honor caller context
+  cancellation and deadlines for normal `ReleaseWith` outcomes, bound detached
+  drain releases with a 30-second timeout, skip stale drain releases and
+  preserve `ErrDurableMutationUncertain` and drain-release timeout errors even
+  when the worker context is canceled, and release refreshed claims adopted
+  after drain hand-back.
+- Add a zero-reflection `[]string` fast path for native wire encoding.
 
 ## 0.18.0 - 2026-12-11
 
