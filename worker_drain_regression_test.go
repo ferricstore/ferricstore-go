@@ -423,36 +423,187 @@ func TestDrainReleaseUsesBoundedDetachedContextAndSurfacesServerErrorsWhenWorker
 	}
 }
 
-func TestWorkflowDrainSurfacesUncertainCausedByContextCanceledWhenWorkerCtxCanceled(t *testing.T) {
-	workerCtx, cancelWorker := context.WithCancel(context.Background())
-	defer cancelWorker()
+func TestDrainReleaseTimeoutSurfacesWhenWorkerCtxCanceled(t *testing.T) {
+	for _, kind := range []string{"queue", "workflow"} {
+		t.Run(kind, func(t *testing.T) {
+			previousTimeout := drainReleaseTimeout
+			drainReleaseTimeout = 20 * time.Millisecond
+			t.Cleanup(func() { drainReleaseTimeout = previousTimeout })
 
-	uncertainRecorded := make(chan struct{})
-	server := &workflowDrainRaceServer{
-		batches: [][]string{{"a"}},
-		stepContinueFn: func(_ context.Context, _ []any) (any, error) {
-			// Ambiguous cancellation after send: ErrDurableMutationUncertain wraps context.Canceled.
-			return nil, context.Canceled
-		},
-	}
+			workerCtx, cancelWorker := context.WithCancel(context.Background())
+			defer cancelWorker()
 
-	wf := NewWorkflowClient(NewClientWithExecutor(server)).Workflow("t", "queued").
-		State("queued", func(ctx context.Context, w WorkflowContext) (Outcome, error) {
-			_, _ = w.Advance(ctx, "ready")
-			close(uncertainRecorded)
-			<-ctx.Done()
-			return nil, ctx.Err()
-		}).
-		State("ready", func(context.Context, WorkflowContext) (Outcome, error) {
-			return CompleteWith(nil), nil
+			running := make(chan struct{})
+			gate := make(chan struct{})
+			handlerDone := make(chan struct{})
+			var gateOnce sync.Once
+
+			server := &workflowDrainRaceServer{
+				batches: [][]string{{"a", "b"}},
+				releaseFn: func(ctx context.Context, _ []any) (any, error) {
+					if err := ctx.Err(); err != nil {
+						return nil, errors.New("drain release context was already canceled before timeout: " + err.Error())
+					}
+					gateOnce.Do(func() { close(gate) })
+					select {
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					case <-time.After(time.Second):
+						return nil, errors.New("drain release context did not enforce timeout")
+					}
+				},
+			}
+
+			var drain func(DrainOptions) error
+			if kind == "queue" {
+				handle := NewQueueClient(NewClientWithExecutor(server)).Queue("t").Worker("w", func(_ context.Context, job FlowRecord) error {
+					if job.ID == "a" {
+						defer close(handlerDone)
+						close(running)
+						<-gate
+					}
+					return nil
+				}, WorkerOptions{Concurrency: 1}).Start(workerCtx, time.Millisecond)
+				drain = func(opt DrainOptions) error {
+					_, err := handle.Drain(opt)
+					return err
+				}
+			} else {
+				wf := NewWorkflowClient(NewClientWithExecutor(server)).Workflow("t", "queued").
+					State("queued", func(_ context.Context, w WorkflowContext) (Outcome, error) {
+						if w.ID() == "a" {
+							defer close(handlerDone)
+							close(running)
+							<-gate
+						}
+						return CompleteWith(nil), nil
+					})
+				handle := wf.Worker("w", []string{"queued"}, WorkerOptions{Concurrency: 1}).Start(workerCtx, time.Millisecond)
+				drain = func(opt DrainOptions) error {
+					_, err := handle.Drain(opt)
+					return err
+				}
+			}
+
+			<-running
+			cancelWorker()
+
+			err := drain(DrainOptions{Timeout: 50 * time.Millisecond})
+			<-handlerDone
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("%s Drain err = %v, want detached drain-release context.DeadlineExceeded surfaced", kind, err)
+			}
 		})
-
-	handle := wf.Worker("w", []string{"queued"}, WorkerOptions{}).Start(workerCtx, time.Millisecond)
-	<-uncertainRecorded
-	cancelWorker()
-
-	_, err := handle.Drain(DrainOptions{Timeout: 10 * time.Millisecond})
-	if !errors.Is(err, ErrDurableMutationUncertain) {
-		t.Fatalf("Drain err = %v, want ErrDurableMutationUncertain even when worker ctx is canceled", err)
 	}
+}
+
+func TestWorkflowDrainSurfacesUncertainCausedByContextCanceledWhenWorkerCtxCanceled(t *testing.T) {
+	t.Run("cancel before Drain", func(t *testing.T) {
+		workerCtx, cancelWorker := context.WithCancel(context.Background())
+		defer cancelWorker()
+
+		uncertainRecorded := make(chan struct{})
+		server := &workflowDrainRaceServer{
+			batches: [][]string{{"a"}},
+			stepContinueFn: func(_ context.Context, _ []any) (any, error) {
+				// Ambiguous cancellation after send: ErrDurableMutationUncertain wraps context.Canceled.
+				return nil, context.Canceled
+			},
+		}
+
+		wf := NewWorkflowClient(NewClientWithExecutor(server)).Workflow("t", "queued").
+			State("queued", func(ctx context.Context, w WorkflowContext) (Outcome, error) {
+				_, _ = w.Advance(ctx, "ready")
+				close(uncertainRecorded)
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}).
+			State("ready", func(context.Context, WorkflowContext) (Outcome, error) {
+				return CompleteWith(nil), nil
+			})
+
+		handle := wf.Worker("w", []string{"queued"}, WorkerOptions{}).Start(workerCtx, time.Millisecond)
+		<-uncertainRecorded
+		// Cancel workerCtx and wait for the worker loop to exit BEFORE Drain begins,
+		// deterministically covering the cancel-before-Drain race.
+		cancelWorker()
+		<-handle.done
+
+		_, err := handle.Drain(DrainOptions{Timeout: 10 * time.Millisecond})
+		if !errors.Is(err, ErrDurableMutationUncertain) {
+			t.Fatalf("Drain err = %v, want ErrDurableMutationUncertain after cancel-before-Drain", err)
+		}
+	})
+
+	t.Run("Stop", func(t *testing.T) {
+		uncertainRecorded := make(chan struct{})
+		server := &workflowDrainRaceServer{
+			batches: [][]string{{"a"}},
+			stepContinueFn: func(_ context.Context, _ []any) (any, error) {
+				return nil, context.Canceled
+			},
+		}
+
+		wf := NewWorkflowClient(NewClientWithExecutor(server)).Workflow("t", "queued").
+			State("queued", func(ctx context.Context, w WorkflowContext) (Outcome, error) {
+				_, _ = w.Advance(ctx, "ready")
+				close(uncertainRecorded)
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}).
+			State("ready", func(context.Context, WorkflowContext) (Outcome, error) {
+				return CompleteWith(nil), nil
+			})
+
+		handle := wf.Worker("w", []string{"queued"}, WorkerOptions{}).Start(context.Background(), time.Millisecond)
+		<-uncertainRecorded
+		handle.Stop()
+
+		_, err := handle.Join()
+		if !errors.Is(err, ErrDurableMutationUncertain) {
+			t.Fatalf("Join after Stop err = %v, want ErrDurableMutationUncertain", err)
+		}
+	})
+
+	t.Run("drain expiry while worker ctx canceled", func(t *testing.T) {
+		workerCtx, cancelWorker := context.WithCancel(context.Background())
+		defer cancelWorker()
+
+		uncertainRecorded := make(chan struct{})
+		gate := make(chan struct{})
+		handlerDone := make(chan struct{})
+		server := &workflowDrainRaceServer{
+			batches: [][]string{{"a"}},
+			stepContinueFn: func(_ context.Context, _ []any) (any, error) {
+				return nil, context.Canceled
+			},
+		}
+
+		wf := NewWorkflowClient(NewClientWithExecutor(server)).Workflow("t", "queued").
+			State("queued", func(ctx context.Context, w WorkflowContext) (Outcome, error) {
+				defer close(handlerDone)
+				_, _ = w.Advance(ctx, "ready")
+				close(uncertainRecorded)
+				// Block past drain expiry so heldBatch.take() settles the uncertain job.
+				<-gate
+				return nil, ctx.Err()
+			}).
+			State("ready", func(context.Context, WorkflowContext) (Outcome, error) {
+				return CompleteWith(nil), nil
+			})
+
+		handle := wf.Worker("w", []string{"queued"}, WorkerOptions{}).Start(workerCtx, time.Millisecond)
+		<-uncertainRecorded
+		cancelWorker()
+
+		_, err := handle.Drain(DrainOptions{Timeout: 10 * time.Millisecond})
+		close(gate)
+		<-handlerDone
+		if !errors.Is(err, ErrDurableMutationUncertain) {
+			t.Fatalf("Drain expiry err = %v, want ErrDurableMutationUncertain", err)
+		}
+		if ids, _, _ := server.releasedSnapshot(); len(ids) != 0 {
+			t.Fatalf("uncertain job was released during drain expiry: %v", ids)
+		}
+	})
 }

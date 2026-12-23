@@ -14,6 +14,20 @@ const (
 	defaultDrainReleaseTimeout = 30 * time.Second
 )
 
+var drainReleaseTimeout = defaultDrainReleaseTimeout
+
+type drainReleaseError struct {
+	cause error
+}
+
+func (e *drainReleaseError) Error() string {
+	return e.cause.Error()
+}
+
+func (e *drainReleaseError) Unwrap() error {
+	return e.cause
+}
+
 // ReleaseOptions hands one leased Flow back.
 type ReleaseOptions struct {
 	ID           string
@@ -194,9 +208,13 @@ func releaseDrainClaims(ctx context.Context, client *Client, items []ClaimedItem
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultDrainReleaseTimeout)
+	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainReleaseTimeout)
 	defer cancel()
-	return releaseClaims(releaseCtx, client, items, outcome)
+	released, err := releaseClaims(releaseCtx, client, items, outcome)
+	if err != nil {
+		return released, &drainReleaseError{cause: err}
+	}
+	return released, nil
 }
 
 // releaseClaims hands a worker's claims back and counts those that were still
