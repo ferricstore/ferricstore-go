@@ -100,6 +100,7 @@ type NativeExecutor struct {
 	flowQuery            nativeFlowQueryContract
 	compactPubSubPublish bool
 	compactStreamXAdd    bool
+	claimPreference      bool
 	flow                 *nativeFlowController
 	replayWindowUpdate   map[string]any
 	connectInFlight      *nativeConnectAttempt

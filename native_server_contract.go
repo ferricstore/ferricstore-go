@@ -44,6 +44,7 @@ type nativeHelloContract struct {
 	flowQuery            nativeFlowQueryContract
 	compactPubSubPublish bool
 	compactStreamXAdd    bool
+	claimPreference      bool
 	events               map[string]struct{}
 	authRequired         bool
 }
@@ -91,6 +92,7 @@ func (e *NativeExecutor) applyHelloContractLocked(contract nativeHelloContract) 
 	e.flowQuery = contract.flowQuery
 	e.compactPubSubPublish = contract.compactPubSubPublish
 	e.compactStreamXAdd = contract.compactStreamXAdd
+	e.claimPreference = contract.claimPreference
 	e.nextLane.Store(0)
 	e.flow = newNativeFlowController(
 		contract.connectionCredits,
@@ -153,6 +155,7 @@ func parseNativeHelloContract(value any, configuredMaxResponseBytes int) (native
 			contract.compactPubSubPublish = mode == 35
 		}
 	}
+	contract.claimPreference, _ = capabilities["claim_preference"].(bool)
 	limits, err := requiredNativeCapabilityMap(capabilities, "limits")
 	if err != nil {
 		return nativeHelloContract{}, err

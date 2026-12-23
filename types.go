@@ -212,6 +212,14 @@ type ClaimDueOptions struct {
 	// 0.12.25+); set both, and no partition.
 	ForkGroup string
 	ForkArm   string
+	// PreferPartitions are the partitions to take Flows from first, best
+	// first; the others follow once those have none due (ferricstore2 0.2.12
+	// or newer). At most 16, each one the claim takes from.
+	PreferPartitions []string
+	// PreferWindowMS bounds the preference: no Flow is passed over for a
+	// preferred one that fell due this many milliseconds or more after it. 0
+	// means the server's default of 60,000.
+	PreferWindowMS int64
 }
 
 type ReclaimOptions struct {
@@ -229,6 +237,14 @@ type ReclaimOptions struct {
 	PayloadMaxBytes   *int64
 	Values            []string
 	IncludeAttributes *bool
+	// PreferPartitions are the partitions to take Flows from first, best
+	// first; the others follow once those have none due (ferricstore2 0.2.12
+	// or newer). At most 16, each one the claim takes from.
+	PreferPartitions []string
+	// PreferWindowMS bounds the preference: no Flow is passed over for a
+	// preferred one that fell due this many milliseconds or more after it. 0
+	// means the server's default of 60,000.
+	PreferWindowMS int64
 }
 
 type NamedValues struct {

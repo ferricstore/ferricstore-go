@@ -36,6 +36,9 @@ func validateClaimDueOptions(opt ClaimDueOptions) error {
 	if opt.ForkGroup != "" && (opt.PartitionKey != "" || len(opt.PartitionKeys) > 0) {
 		return errors.New("flow fork claims take the fork group's partition; drop the partition")
 	}
+	if err := validateClaimPreference(opt.PreferPartitions, opt.PreferWindowMS); err != nil {
+		return err
+	}
 	return validateFlowStateFilters(opt.States)
 }
 
@@ -45,6 +48,9 @@ func validateReclaimOptions(opt ReclaimOptions) error {
 	}
 	if opt.PartitionKey != "" && len(opt.PartitionKeys) > 0 {
 		return errors.New("partition key and partition keys are mutually exclusive")
+	}
+	if err := validateClaimPreference(opt.PreferPartitions, opt.PreferWindowMS); err != nil {
+		return err
 	}
 	return validateClaimCommon(
 		opt.Type, opt.Worker, opt.LeaseMS, opt.Limit, opt.NowMS, opt.Priority,

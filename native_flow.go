@@ -10,6 +10,7 @@ const (
 	nativeCompactFlowCreateManyPartitionRequest = 0x96
 	nativeCompactFlowCreateManyMixedRequest     = 0x9E
 	nativeCompactFlowClaimDueRequest            = 0x91
+	nativeCompactClaimPreference                = 0x80 // in the partition mode: window and names follow
 	nativeCompactFlowCompleteManyRequest        = 0x92
 	nativeCompactFlowCompleteManyOKRequest      = 0x93
 	nativeCompactNilU32                         = math.MaxUint32

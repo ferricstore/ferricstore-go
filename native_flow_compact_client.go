@@ -81,6 +81,9 @@ func (c *Client) tryClaimDueNativeCompact(ctx context.Context, opt ClaimDueOptio
 	if c.currentLegacySession() != nil {
 		return nil, false, nil
 	}
+	if readable, err := native.readsCompactClaim(ctx, opt); err != nil || !readable {
+		return nil, err != nil, err
+	}
 	payload := compactClaimDuePayload(opt, leaseMS, limit)
 	budget := nativeBlockingMillisecondsBudget(payload.blockMS)
 	value, err := native.requestWithBudget(ctx, nativeOpFlowClaimDue, nativeAutoLaneID, payload, nativeFlagCustomPayload, budget)
@@ -124,6 +127,7 @@ func compactClaimDuePayload(opt ClaimDueOptions, leaseMS int64, limit int) nativ
 		flowType: opt.Type, worker: opt.Worker, leaseMS: leaseMS, limit: int64(limit),
 		blockMS: blockMS, reclaimExpired: reclaimExpired, reclaimRatio: reclaimRatio,
 		priority: priority, returnMode: returnMode,
+		preferPartitions: opt.PreferPartitions, preferWindowMS: opt.PreferWindowMS,
 	}
 	if opt.State != "" {
 		payload.state = opt.State

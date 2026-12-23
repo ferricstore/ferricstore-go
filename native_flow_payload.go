@@ -211,6 +211,8 @@ type nativeFlowClaimDuePayload struct {
 	partition        any
 	partitions       []any
 	partitionStrings []string
+	preferPartitions []string
+	preferWindowMS   int64
 }
 
 func (p nativeFlowClaimDuePayload) encodeNativeCustomPayload(limit int) ([]byte, error) {
@@ -251,10 +253,17 @@ func (p nativeFlowClaimDuePayload) encodeNativeCustomPayload(limit int) ([]byte,
 	if err := w.byte(p.returnMode); err != nil {
 		return nil, err
 	}
-	if err := w.byte(p.partitionMode); err != nil {
+	partitionMode := p.partitionMode
+	if len(p.preferPartitions) > 0 {
+		partitionMode |= nativeCompactClaimPreference
+	}
+	if err := w.byte(partitionMode); err != nil {
 		return nil, err
 	}
 	if err := p.writePartitions(w); err != nil {
+		return nil, err
+	}
+	if err := p.writePreference(w); err != nil {
 		return nil, err
 	}
 	return w.bytes(), nil

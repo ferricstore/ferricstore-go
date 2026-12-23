@@ -180,7 +180,7 @@ func nextFlowOption(name string, args []any, index int) int {
 		return minInt(len(args), index+3)
 	case "ITEMS", "ITEMS_EXT", "ITEMS_MAPS":
 		return len(args)
-	case "PARTITIONS":
+	case "PARTITIONS", "PREFER_PARTITIONS":
 		if index+1 >= len(args) {
 			return len(args)
 		}

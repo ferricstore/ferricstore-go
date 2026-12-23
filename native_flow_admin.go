@@ -371,6 +371,8 @@ func flowAdminNativeField(token string) (string, bool) {
 		return "reclaim_expired", true
 	case "RECLAIM_RATIO":
 		return "reclaim_ratio", true
+	case "PREFER_WINDOW_MS":
+		return "prefer_window_ms", true
 	case "BLOCK", "BLOCK_MS":
 		return "block_ms", true
 	case "RETURN":
