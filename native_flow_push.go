@@ -212,17 +212,6 @@ func (e *NativeExecutor) isCurrentConn(conn net.Conn) bool {
 	return e.conn == conn
 }
 
-// advertisesCompactCodec connects if needed and reports whether the server
-// advertised codec for opcode in HELLO.
-func (e *NativeExecutor) advertisesCompactCodec(ctx context.Context, opcode uint16, codec nativeCompactCodec) (bool, error) {
-	if err := e.ensureConnectedLocked(ctx); err != nil {
-		return false, err
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.advertisesCompactCodecLocked(opcode, codec), nil
-}
-
 func (e *NativeExecutor) advertisesCompactCodecLocked(opcode uint16, codec nativeCompactCodec) bool {
 	return e.responseCodecs.negotiated && e.responseCodecs.byOpcode[opcode] == codec
 }
