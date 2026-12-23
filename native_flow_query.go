@@ -63,19 +63,23 @@ func appendFlowQueryOptions(payload map[string]any, args []any, shape nativeFlow
 			payload["values"] = appendNativeListValue(payload["values"], asString(args[index+1]))
 			index += 2
 			continue
-		case "PARTITIONS":
+		case "PARTITIONS", "PREFER_PARTITIONS":
 			if index+1 >= len(args) {
-				return false, errors.New("FLOW read PARTITIONS requires a count")
+				return false, fmt.Errorf("FLOW read %s requires a count", token)
 			}
 			count, err := responseInt64(args[index+1], nil)
 			if err != nil || count <= 0 || count > int64(len(args)-index-2) {
-				return false, errors.New("FLOW read PARTITIONS has invalid count")
+				return false, fmt.Errorf("FLOW read %s has invalid count", token)
 			}
 			partitions := make([]string, int(count))
 			for item := range partitions {
 				partitions[item] = asString(args[index+2+item])
 			}
-			payload["partition_keys"] = partitions
+			if token == "PARTITIONS" {
+				payload["partition_keys"] = partitions
+			} else {
+				payload["prefer_partitions"] = partitions
+			}
 			index += int(count) + 2
 			continue
 		case "STATE":

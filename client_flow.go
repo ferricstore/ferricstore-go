@@ -346,6 +346,7 @@ func (c *Client) claimDue(ctx context.Context, opt ClaimDueOptions) (any, error)
 	appendValueReturn(&args, opt.Values)
 	appendBoolPtr(&args, "RECLAIM_EXPIRED", opt.ReclaimExpired)
 	appendInt64Ptr(&args, "RECLAIM_RATIO", opt.ReclaimRatio)
+	appendClaimPreference(&args, opt.PreferPartitions, opt.PreferWindowMS)
 	appendOpt(&args, "FORK_GROUP", opt.ForkGroup)
 	appendOpt(&args, "FORK_ARM", opt.ForkArm)
 	return c.typedReply(ctx, args...)
@@ -414,5 +415,6 @@ func (c *Client) reclaim(ctx context.Context, opt ReclaimOptions) (any, error) {
 	}
 	appendPayloadRead(&args, opt.Payload, opt.PayloadMaxBytes)
 	appendValueReturn(&args, opt.Values)
+	appendClaimPreference(&args, opt.PreferPartitions, opt.PreferWindowMS)
 	return c.typedReply(ctx, args...)
 }

@@ -98,9 +98,13 @@ func (e *NativeExecutor) openPushSubscription(
 	e.mu.Lock()
 	conn := e.conn
 	supported := e.responseCodecs.negotiated && e.responseCodecs.byOpcode[nativeOpFlowPushBatch] == nativeCodecFlowPushBatch
+	readable := e.claimPreference || len(claim.preferPartitions) == 0
 	e.mu.Unlock()
 	if !supported {
 		return nil, ErrFlowPushUnsupported
+	}
+	if !readable {
+		return nil, ErrClaimPreferenceUnsupported
 	}
 	sub := &FlowPushSubscription{
 		exec: e, conn: conn, id: e.push.nextID.Add(1), laneID: e.nextDataLane(),

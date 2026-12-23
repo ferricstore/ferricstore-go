@@ -15,6 +15,13 @@
   worker and hand its Flows back: those not started at once, those still
   running when the timeout (25 seconds) is up, after their contexts are
   canceled.
+- Preferred partitions (ferricstore2 0.2.12 or newer): `PreferPartitions` on
+  `ClaimDueOptions`, `ReclaimOptions` and `WorkerOptions` names up to 16
+  partitions a claim takes Flows from first, best first; `PreferWindowMS` bounds
+  how long another Flow can be passed over for them. A worker whose preference
+  changes sets `PreferPartitionsFunc`. `CompleteAndClaim` and
+  `OpenPushSubscription` take both too. Older servers refuse a claim that
+  prefers.
 
 ## 0.18.0 - 2026-12-11
 

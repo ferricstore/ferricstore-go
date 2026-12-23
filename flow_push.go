@@ -26,10 +26,11 @@ var (
 type PushSubscriptionOptions struct {
 	// Claim describes the jobs to push: Type and Worker are required; State,
 	// PartitionKey or PartitionKeys, LeaseMS, Priority, ReclaimExpired,
-	// ReclaimRatio, IncludeState and IncludeAttributes apply. Batches are at
-	// most MaxBatch jobs, so Limit and BlockMS must stay unset, as must the
-	// options a compact claim cannot carry (States, NowMS, Payload,
-	// PayloadMaxBytes, Values, ForkGroup and ForkArm).
+	// ReclaimRatio, IncludeState, IncludeAttributes, PreferPartitions and
+	// PreferWindowMS apply. Batches are at most MaxBatch jobs, so Limit and
+	// BlockMS must stay unset, as must the options a compact claim cannot
+	// carry (States, NowMS, Payload, PayloadMaxBytes, Values, ForkGroup and
+	// ForkArm).
 	Claim ClaimDueOptions
 	// InitialCredits is how many jobs the server may push before the first
 	// GrantCredits, 0 to 100,000.

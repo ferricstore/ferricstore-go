@@ -293,17 +293,19 @@ func (w *WorkflowWorker) runOnce(ctx context.Context, drain *workerDrain) (Workf
 		handler := w.workflow.handlers[stateName]
 
 		jobs, err := w.workflow.client.ClaimDue(ctx, ClaimDueOptions{
-			Type:           w.workflow.Type,
-			State:          stateName,
-			Worker:         w.Worker,
-			PartitionKey:   opts.PartitionKey,
-			PartitionKeys:  opts.PartitionKeys,
-			LeaseMS:        opts.LeaseMS,
-			Limit:          opts.BatchSize,
-			NowMS:          opts.NowMS,
-			ReclaimExpired: opts.ReclaimExpired,
-			ReclaimRatio:   opts.ReclaimRatio,
-			Payload:        payload,
+			Type:             w.workflow.Type,
+			State:            stateName,
+			Worker:           w.Worker,
+			PartitionKey:     opts.PartitionKey,
+			PartitionKeys:    opts.PartitionKeys,
+			LeaseMS:          opts.LeaseMS,
+			Limit:            opts.BatchSize,
+			NowMS:            opts.NowMS,
+			ReclaimExpired:   opts.ReclaimExpired,
+			ReclaimRatio:     opts.ReclaimRatio,
+			Payload:          payload,
+			PreferPartitions: opts.claimPreference(),
+			PreferWindowMS:   opts.PreferWindowMS,
 		})
 		result.ClaimCalls++
 		if err != nil {

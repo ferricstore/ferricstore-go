@@ -88,11 +88,23 @@ type WorkerOptions struct {
 	ReclaimRatio   *int64
 	ClaimPayload   bool
 	ErrorPolicy    ErrorPolicy
+	// PreferPartitions are the partitions to take Flows from first, best
+	// first; the others follow once those have none due (ferricstore2 0.2.12
+	// or newer). At most 16, each one the worker claims from.
+	PreferPartitions []string
+	// PreferPartitionsFunc is asked before each claim, for a worker whose
+	// preference changes. Use it or PreferPartitions.
+	PreferPartitionsFunc func() []string
+	// PreferWindowMS bounds the preference: no Flow is passed over for a
+	// preferred one that fell due this many milliseconds or more after it. 0
+	// means the server's default of 60,000.
+	PreferWindowMS int64
 }
 
 func snapshotWorkerOptions(opts WorkerOptions) WorkerOptions {
 	opts.States = append([]string(nil), opts.States...)
 	opts.PartitionKeys = append([]string(nil), opts.PartitionKeys...)
+	opts.PreferPartitions = append([]string(nil), opts.PreferPartitions...)
 	if opts.ReclaimExpired != nil {
 		value := *opts.ReclaimExpired
 		opts.ReclaimExpired = &value
@@ -146,18 +158,20 @@ func (w *QueueWorker) runOnce(ctx context.Context, drain *workerDrain) (QueueWor
 		payload = Bool(true)
 	}
 	jobs, err := w.client.ClaimDue(ctx, ClaimDueOptions{
-		Type:           w.Type,
-		State:          opts.State,
-		States:         opts.States,
-		Worker:         w.Worker,
-		PartitionKey:   opts.PartitionKey,
-		PartitionKeys:  opts.PartitionKeys,
-		LeaseMS:        opts.LeaseMS,
-		Limit:          opts.BatchSize,
-		NowMS:          opts.NowMS,
-		ReclaimExpired: opts.ReclaimExpired,
-		ReclaimRatio:   opts.ReclaimRatio,
-		Payload:        payload,
+		Type:             w.Type,
+		State:            opts.State,
+		States:           opts.States,
+		Worker:           w.Worker,
+		PartitionKey:     opts.PartitionKey,
+		PartitionKeys:    opts.PartitionKeys,
+		LeaseMS:          opts.LeaseMS,
+		Limit:            opts.BatchSize,
+		NowMS:            opts.NowMS,
+		ReclaimExpired:   opts.ReclaimExpired,
+		ReclaimRatio:     opts.ReclaimRatio,
+		Payload:          payload,
+		PreferPartitions: opts.claimPreference(),
+		PreferWindowMS:   opts.PreferWindowMS,
 	})
 	if err != nil {
 		return QueueWorkerResult{ClaimCalls: 1}, err
@@ -275,6 +289,9 @@ func validateWorkerOptions(opts WorkerOptions) error {
 	}
 	if opts.ErrorPolicy < ErrorPolicyRetry || opts.ErrorPolicy > ErrorPolicyReturn {
 		return fmt.Errorf("queue worker error policy %d is invalid", opts.ErrorPolicy)
+	}
+	if err := validateWorkerPreference(opts); err != nil {
+		return err
 	}
 	if duplicate, ok := firstDuplicateString(opts.States); ok {
 		return fmt.Errorf("queue worker state %q is duplicated", duplicate)

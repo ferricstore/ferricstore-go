@@ -9,7 +9,8 @@ import (
 
 // ErrFlowCompleteAndClaimUnsupported is returned by CompleteAndClaim with
 // NoFallback when the request cannot be sent as one FLOW.COMPLETE_AND_CLAIM:
-// the server does not advertise flow_complete_and_claim_v1, the client is not
+// the server does not advertise flow_complete_and_claim_v1 or cannot prefer
+// the partitions the claim prefers, the client is not
 // a single-node native client (NewClient or a ferric:// URL), or the options
 // need the full FLOW.COMPLETE_MANY or FLOW.CLAIM_DUE forms.
 var ErrFlowCompleteAndClaimUnsupported = errors.New("ferricstore FLOW.COMPLETE_AND_CLAIM is unavailable")
@@ -121,6 +122,9 @@ func (c *Client) tryCompleteAndClaimFused(ctx context.Context, opt CompleteAndCl
 		return CompleteAndClaimResult{}, false, nil
 	}
 	supported, err := native.advertisesCompactCodec(ctx, nativeOpFlowCompleteAndClaim, nativeCodecFlowCompleteAndClaim)
+	if err == nil && supported {
+		supported, err = native.readsCompactClaim(ctx, opt.Claim)
+	}
 	if err != nil || !supported {
 		return CompleteAndClaimResult{}, false, err
 	}

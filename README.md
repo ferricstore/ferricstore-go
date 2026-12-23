@@ -242,6 +242,37 @@ stats, err := handle.Join()
 
 Use `ErrorPolicyRetry` for transient errors, `ErrorPolicyFail` for permanent business failures, and `ErrorPolicyReturn` when your app wants to handle the error and leave the job lease semantics explicit.
 
+### Preferring partitions
+
+A worker that is quicker with some work than with other, such as a GPU worker
+with a model loaded, can take that work first (ferricstore2 0.2.12 or newer):
+
+```go
+worker := queue.Worker("worker-1", handler, ferricstore.WorkerOptions{
+	PartitionKey:         "ANY",
+	PreferPartitionsFunc: func() []string { return loadedModels() }, // "model:llama", ...
+	PreferWindowMS:       60_000,
+})
+```
+
+`PreferPartitions` is a list, best first. `PreferPartitionsFunc` returns one and
+is called before each claim. A claim that is already waiting on the server keeps
+the list it was sent with.
+
+- When the preferred partitions have no due Flow, the claim takes the oldest of
+  the others.
+- A preference orders Flows of one priority; a higher priority still goes first.
+- No Flow is passed over for one that fell due `PreferWindowMS` or more after
+  it. The server's default is 60,000.
+- A claim prefers at most 16 partitions, and only ones it takes from: use
+  `PartitionKey: "ANY"` or list them in `PartitionKeys`. The server refuses
+  others. An empty list prefers nothing.
+
+Queue and workflow workers take all three options. `ClaimDueOptions` (so also
+`CompleteAndClaim` and `OpenPushSubscription`) and `ReclaimOptions` take
+`PreferPartitions` and `PreferWindowMS`. Older servers refuse a claim that
+prefers, and `OpenPushSubscription` returns `ErrClaimPreferenceUnsupported`.
+
 ### Complete and claim in one round trip
 
 A worker loop that claims jobs without payloads can complete its finished
