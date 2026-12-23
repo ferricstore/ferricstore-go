@@ -81,12 +81,18 @@ func (c *Client) tryClaimDueNativeCompact(ctx context.Context, opt ClaimDueOptio
 	if c.currentLegacySession() != nil {
 		return nil, false, nil
 	}
-	if readable, err := native.readsCompactClaim(ctx, opt); err != nil || !readable {
-		return nil, err != nil, err
-	}
 	payload := compactClaimDuePayload(opt, leaseMS, limit)
 	budget := nativeBlockingMillisecondsBudget(payload.blockMS)
-	value, err := native.requestWithBudget(ctx, nativeOpFlowClaimDue, nativeAutoLaneID, payload, nativeFlagCustomPayload, budget)
+	var capable func(*NativeExecutor) bool
+	if len(opt.PreferPartitions) > 0 {
+		capable = func(e *NativeExecutor) bool { return e.readsCompactClaimLocked(opt) }
+	}
+	value, err := native.requestWithBudgetAndCapability(
+		ctx, nativeOpFlowClaimDue, nativeAutoLaneID, payload, nativeFlagCustomPayload, budget, capable,
+	)
+	if errors.Is(err, errNativeCompactUnsupported) {
+		return nil, false, nil
+	}
 	return value, true, err
 }
 

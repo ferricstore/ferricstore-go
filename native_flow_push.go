@@ -97,9 +97,12 @@ func (e *NativeExecutor) openPushSubscription(
 	}
 	e.mu.Lock()
 	conn := e.conn
-	supported := e.responseCodecs.negotiated && e.responseCodecs.byOpcode[nativeOpFlowPushBatch] == nativeCodecFlowPushBatch
+	supported := e.advertisesCompactCodecLocked(nativeOpFlowPushBatch, nativeCodecFlowPushBatch)
 	readable := e.claimPreference || len(claim.preferPartitions) == 0
 	e.mu.Unlock()
+	if conn == nil {
+		return nil, ErrFlowPushConnectionLost
+	}
 	if !supported {
 		return nil, ErrFlowPushUnsupported
 	}
@@ -217,5 +220,9 @@ func (e *NativeExecutor) advertisesCompactCodec(ctx context.Context, opcode uint
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.responseCodecs.negotiated && e.responseCodecs.byOpcode[opcode] == codec, nil
+	return e.advertisesCompactCodecLocked(opcode, codec), nil
+}
+
+func (e *NativeExecutor) advertisesCompactCodecLocked(opcode uint16, codec nativeCompactCodec) bool {
+	return e.responseCodecs.negotiated && e.responseCodecs.byOpcode[opcode] == codec
 }

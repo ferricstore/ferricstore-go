@@ -12,12 +12,32 @@ import (
 	"time"
 )
 
+var errNativeCompactUnsupported = errors.New("ferricstore native compact capability unsupported")
+
 func (e *NativeExecutor) request(ctx context.Context, opcode uint16, laneID uint32, payload any, flags byte) (any, error) {
 	return e.requestWithBudget(ctx, opcode, laneID, payload, flags, nativeRequestBudget{})
 }
 
 func (e *NativeExecutor) requestWithBudget(ctx context.Context, opcode uint16, laneID uint32, payload any, flags byte, budget nativeRequestBudget) (any, error) {
 	return e.requestWithReplayPolicy(ctx, opcode, laneID, payload, flags, budget, nativeReplayDefault)
+}
+
+func (e *NativeExecutor) requestWithBudgetAndCapability(
+	ctx context.Context,
+	opcode uint16,
+	laneID uint32,
+	payload any,
+	flags byte,
+	budget nativeRequestBudget,
+	capable func(*NativeExecutor) bool,
+) (any, error) {
+	if err := e.sessionGate.readLock(ctx); err != nil {
+		return nil, markCommandNotSent(err)
+	}
+	defer e.sessionGate.readUnlock()
+	return e.requestWithoutSessionGateWithOptions(
+		ctx, opcode, laneID, payload, flags, budget, nativeReplayDefault, capable,
+	)
 }
 
 func (e *NativeExecutor) requestWithReplayPolicy(
@@ -53,6 +73,21 @@ func (e *NativeExecutor) requestWithoutSessionGateWithReplayPolicy(
 	budget nativeRequestBudget,
 	replayPolicy nativeReplayPolicy,
 ) (any, error) {
+	return e.requestWithoutSessionGateWithOptions(
+		ctx, opcode, laneID, payload, flags, budget, replayPolicy, nil,
+	)
+}
+
+func (e *NativeExecutor) requestWithoutSessionGateWithOptions(
+	ctx context.Context,
+	opcode uint16,
+	laneID uint32,
+	payload any,
+	flags byte,
+	budget nativeRequestBudget,
+	replayPolicy nativeReplayPolicy,
+	capable func(*NativeExecutor) bool,
+) (any, error) {
 	if err := e.beginRequest(); err != nil {
 		return nil, markCommandNotSent(err)
 	}
@@ -78,7 +113,7 @@ func (e *NativeExecutor) requestWithoutSessionGateWithReplayPolicy(
 		if contextErr := requestContextError(ctx); contextErr != nil {
 			return nil, contextErr
 		}
-		value, err, retryable := e.requestOnce(ctx, opcode, laneID, payload, flags, useDefaultWriteTimeout)
+		value, err, retryable := e.requestOnce(ctx, opcode, laneID, payload, flags, useDefaultWriteTimeout, capable)
 		if err == nil {
 			return value, nil
 		}
@@ -198,7 +233,15 @@ func (e *NativeExecutor) markClosedLocked() {
 	close(e.closed)
 }
 
-func (e *NativeExecutor) requestOnce(ctx context.Context, opcode uint16, laneID uint32, payload any, flags byte, useDefaultWriteTimeout bool) (any, error, bool) {
+func (e *NativeExecutor) requestOnce(
+	ctx context.Context,
+	opcode uint16,
+	laneID uint32,
+	payload any,
+	flags byte,
+	useDefaultWriteTimeout bool,
+	capable func(*NativeExecutor) bool,
+) (any, error, bool) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -213,7 +256,14 @@ func (e *NativeExecutor) requestOnce(ctx context.Context, opcode uint16, laneID 
 	}
 	e.mu.Lock()
 	conn := e.conn
+	if conn != nil && capable != nil && !capable(e) {
+		e.mu.Unlock()
+		return nil, markCommandNotSent(errNativeCompactUnsupported), false
+	}
 	e.mu.Unlock()
+	if conn == nil {
+		return nil, markCommandNotSent(errNativeConnectionUnavailable), true
+	}
 	return e.requestOnceOnConnection(ctx, opcode, laneID, payload, flags, conn, useDefaultWriteTimeout)
 }
 

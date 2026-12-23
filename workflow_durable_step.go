@@ -175,6 +175,12 @@ func (s *workflowContextState) uncertainty() error {
 	return s.uncertain
 }
 
+func (s *workflowContextState) snapshotWithUncertainty() (FlowRecord, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.job, s.uncertain
+}
+
 func (c WorkflowContext) currentJob() FlowRecord {
 	if c.state != nil {
 		return c.state.snapshot()
