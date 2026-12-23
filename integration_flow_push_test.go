@@ -80,8 +80,12 @@ func TestIntegrationCompleteAndClaim(t *testing.T) {
 		t.Fatalf("last CompleteAndClaim = %+v, %v", last, err)
 	}
 	if native, ok := client.exec.(*NativeExecutor); ok {
-		fused, _ := native.advertisesCompactCodec(ctx, nativeOpFlowCompleteAndClaim, nativeCodecFlowCompleteAndClaim)
-		t.Logf("FLOW.COMPLETE_AND_CLAIM fused: %t", fused)
+		if err := native.ensureConnectedLocked(ctx); err == nil {
+			native.mu.Lock()
+			fused := native.advertisesCompactCodecLocked(nativeOpFlowCompleteAndClaim, nativeCodecFlowCompleteAndClaim)
+			native.mu.Unlock()
+			t.Logf("FLOW.COMPLETE_AND_CLAIM fused: %t", fused)
+		}
 	}
 }
 
