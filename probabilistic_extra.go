@@ -317,9 +317,11 @@ type TopKReserveOptions struct {
 
 // ReserveWithOptions is [TopKStore.Reserve] with your own table size.
 //
-//	width := int64(5_000)
+//	width, depth := int64(5_000), int64(7)
 //	_, err := client.TopK().ReserveWithOptions(ctx, "busiest-customers", 50,
-//		ferricstore.TopKReserveOptions{Width: &width})
+//		ferricstore.TopKReserveOptions{Width: &width, Depth: &depth})
+//
+// Give Width and Depth together or not at all.
 func (s *TopKStore) ReserveWithOptions(ctx context.Context, key string, k int64, opt TopKReserveOptions) (bool, error) {
 	if err := validatePositiveInt64("TOPK.RESERVE", "k", k); err != nil {
 		return false, err

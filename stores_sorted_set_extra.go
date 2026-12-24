@@ -28,9 +28,12 @@ type ZAddOptions struct {
 // AddWithOptions is [SortedSetStore.Add] under conditions, such as "only when
 // the score gets better".
 //
-//	added, err := client.SortedSet().AddWithOptions(ctx, "board:december",
-//		ferricstore.ZAddOptions{GT: true},
+//	changed, err := client.SortedSet().AddWithOptions(ctx, "board:december",
+//		ferricstore.ZAddOptions{GT: true, CH: true}, // CH: count changes, not only new members
 //		ferricstore.ZAddMember{Score: 130, Member: "mira"})
+//
+// On a native connection use an even number of options, as here: one option
+// alone, or three, is refused with "ZADD requires key and score/member pairs".
 func (s *SortedSetStore) AddWithOptions(ctx context.Context, key string, opt ZAddOptions, members ...ZAddMember) (int64, error) {
 	if opt.NX && opt.XX {
 		return 0, errors.New("ZADD NX and XX are mutually exclusive")
