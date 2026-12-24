@@ -23,6 +23,29 @@ docker compose up -d ferricstore
 The compose file uses the SDK's pinned tested FerricStore 0.12.19 image by default and exposes the native protocol on `127.0.0.1:6388`.
 Set `FERRICSTORE_IMAGE=quay.io/ferricstore/ferricstore:<version>` when you want to pin a specific server image.
 
+## Running against ferricstore2
+
+`ferricstore2` and embedded nodes serve the **Flow API only** — queues,
+workflows, `FLOW.QUERY` (FQL1), `FLOW.HISTORY`, value refs, schedules, and
+governance (plus Flow push delivery, `CompleteAndClaim`, `Release`/`Drain`, and
+preferred partitions). They do **not** implement general KV, Streams, Pub/Sub,
+transactions (`MULTI`/`EXEC`/`WATCH`), or legacy Elixir-only
+`FERRICSTORE.TELEMETRY` commands (`TelemetryFlowQuery`, `FlowHistory`,
+`ClusterInfo`, `NamespaceUsage`).
+
+To run an embedded/local `ferricstore2` node on an ephemeral port and stop it
+cleanly when your parent process exits:
+
+```bash
+ferricstore2 --host 127.0.0.1 --port 0 --data-dir /tmp/ferricstore2-data --stop-with-stdin true
+```
+
+Wait for stdout to emit `READY port=<port>`, then connect with
+`ferricstore.NewClient(fmt.Sprintf("127.0.0.1:%d", port))`. Closing stdin shuts
+down the server cleanly. (The TypeScript and Elixir SDKs provide managed
+embedded wrappers around this process lifecycle; in Go, spawn `ferricstore2`
+with `os/exec` and parse the `READY port=<port>` line.)
+
 ## Compatibility
 
 Go SDK 0.19.0 requires FerricStore 0.11.4 or newer for native TCP. The HTTP
@@ -590,11 +613,15 @@ group, err := client.ForkGet(ctx, "bench-retry-fix") // counts and runs by arm
 _, err = client.ForkCancel(ctx, "bench-retry-fix", "bench done")
 ```
 
-## Flow Query Planner
+## Flow Queries
 
-FerricStore 0.10.0 replaces the collection read commands with bounded FQL1.
-Queries use named scalar parameters and return a versioned page or exact count
-with quality and resource-usage metadata:
+FerricStore 0.10.0+ and `ferricstore2` serve bounded FQL1 queries through
+`client.FlowQuery` (`FLOW.QUERY`). Queries use named scalar parameters (`@name`)
+and return a versioned record page or exact count with quality and
+resource-usage metadata. Always use `client.FlowQuery` — do **not** confuse it
+with deprecated `client.TelemetryFlowQuery`, which calls legacy Elixir-only
+`FERRICSTORE.TELEMETRY FLOW_QUERY` and is unsupported on `ferricstore2` and
+embedded nodes.
 
 ```go
 query := `FROM runs
@@ -610,11 +637,145 @@ page, err := client.FlowQuery(ctx, query, params)
 if err != nil {
 	var queryErr *ferricstore.FlowQueryError
 	if errors.As(err, &queryErr) {
-		log.Printf("%s at %+v: %s", queryErr.Code, queryErr.Position, queryErr.Hint)
+		// err.Error() already includes Message, [Code], (line, column, byte), Detail, and Hint.
+		log.Printf("%s", queryErr)
 	}
 	return err
 }
 ```
+
+### FQL1 Cookbook
+
+**Point lookup (`RETURN RECORD`)** — requires `run_id = @id` (`partition_key = @partition` is optional). Note that `run_id` in FQL1 `WHERE`/`RETURN` maps to key `"id"` in each returned record map:
+
+```go
+point, err := client.FlowQuery(
+	ctx,
+	"FROM runs WHERE run_id = @id AND partition_key = @partition RETURN RECORD",
+	map[string]any{"id": "order-1", "partition": "partition-a"},
+)
+if err != nil {
+	return err
+}
+if len(point.Records) == 1 {
+	fmt.Println(point.Records[0]["id"], point.Records[0]["state"])
+}
+```
+
+**Exact count (`RETURN COUNT`)** — requires exactly one `partition_key = @partition` equality predicate:
+
+```go
+counted, err := client.FlowQuery(
+	ctx,
+	"FROM runs WHERE partition_key = @partition AND type = @type AND state = @state RETURN COUNT",
+	map[string]any{"partition": "partition-a", "type": "order", "state": "failed"},
+)
+if err != nil {
+	return err
+}
+if counted.Count != nil {
+	fmt.Println("failed orders:", *counted.Count)
+}
+```
+
+**Cursor pagination (`CURSOR @cursor`)** — pass `page.Page.Cursor` as a named `@param` to the same query with `CURSOR @cursor` before `RETURN RECORDS`. Cursors have a 5-minute TTL, are authenticated and bound to the query digest, parameters, ordering, and index generation, and are invalidated on server restart:
+
+```go
+const (
+	firstPageQuery = `FROM runs
+WHERE partition_key = @partition AND type = @type AND state = @state
+ORDER BY updated_at_ms DESC LIMIT 25 RETURN RECORDS`
+	nextPageQuery = `FROM runs
+WHERE partition_key = @partition AND type = @type AND state = @state
+ORDER BY updated_at_ms DESC LIMIT 25 CURSOR @cursor RETURN RECORDS`
+)
+
+var cursor string
+for {
+	q := firstPageQuery
+	params := map[string]any{
+		"partition": "partition-a",
+		"type":      "order",
+		"state":     "failed",
+	}
+	if cursor != "" {
+		q = nextPageQuery
+		params["cursor"] = cursor
+	}
+	page, err := client.FlowQuery(ctx, q, params)
+	if err != nil {
+		return err
+	}
+	for _, rec := range page.Records {
+		fmt.Println(rec["id"], rec["state"])
+	}
+	if page.Page == nil || !page.Page.HasMore {
+		break
+	}
+	cursor = page.Page.Cursor
+}
+```
+
+**Attribute and state metadata predicates** — reference attributes with `attribute.<name>` or `attribute['<name>']` (NOT `attr.*`), and state metadata with `state_meta.<state>.<name>` or `state_meta['<state>']['<name>']`:
+
+```go
+byCustomer, err := client.FlowQuery(
+	ctx,
+	`FROM runs
+WHERE partition_key = @partition AND type = @type AND attribute['customer'] = @customer
+ORDER BY updated_at_ms DESC LIMIT 25 RETURN RECORDS`,
+	map[string]any{
+		"partition": "partition-a",
+		"type":      "order",
+		"customer":  "acme",
+	},
+)
+```
+
+**Run events (`FROM events`)** — requires `run_id = @id` (optional `partition_key = @partition`) and `ORDER BY event_id ASC|DESC LIMIT n RETURN RECORDS`:
+
+```go
+events, err := client.FlowQuery(
+	ctx,
+	`FROM events
+WHERE run_id = @id AND partition_key = @partition
+ORDER BY event_id ASC LIMIT 50 RETURN RECORDS`,
+	map[string]any{
+		"id":        "order-1",
+		"partition": "partition-a",
+	},
+)
+```
+
+### Allowed `ORDER BY` Fields
+
+`FROM runs` collection queries accept 1–2 distinct built-in integer fields, each with an explicit `ASC` or `DESC` direction:
+
+- `updated_at_ms`
+- `created_at_ms`
+- `next_run_at_ms` (**not** `run_at_ms`)
+- `lease_deadline_ms`
+- `version`
+- `priority`
+- `attempts`
+- `max_active_ms`
+
+`FROM events` queries order by `event_id ASC` or `event_id DESC`.
+
+### Common FQL1 Pitfalls (`unsupported_query_shape`)
+
+> [!IMPORTANT]
+> Most `unsupported_query_shape` and `unsupported_field` errors come from one of these FQL1 rules:
+> - **Required scope:** `FROM runs` collection reads (`RETURN RECORDS`) and counts (`RETURN COUNT`) require **exactly one** `partition_key = @p` equality predicate. Point reads (`RETURN RECORD`) require `run_id = @id` (with optional `partition_key = @p`). `FROM events` requires `run_id = @id` (with optional `partition_key = @p`) and `ORDER BY event_id ASC|DESC LIMIT n RETURN RECORDS`.
+> - **Metadata syntax:** Write `attribute.<name>` / `attribute['<name>']` and `state_meta.<state>.<name>` / `state_meta['<state>']['<name>']` — never `attr.*`.
+> - **Sort field names and direction:** Use `next_run_at_ms` (not `run_at_ms`), choose 1–2 distinct built-in integer fields from the list above, and always include explicit `ASC` or `DESC`.
+> - **Literal `LIMIT`:** `LIMIT` must be an integer literal in `1..=100`, not a `@param`.
+> - **Parameterized `CURSOR`:** `CURSOR @cursor` must be a `@param` (not a string literal), has a 5-minute TTL, is bound to the query digest, and is invalidated on server restart.
+> - **Range operators:** `FROM @start TO @end` is half-open `[start, end)` and applies **only** to the 4 timestamp fields (`updated_at_ms`, `created_at_ms`, `next_run_at_ms`, `lease_deadline_ms`); `BETWEEN @start AND @end` is closed `[start, end]`.
+> - **ID key mapping:** Filter and project using `run_id` in FQL1, and read `"id"` from each returned record map in `result.Records`.
+> - **Avoid `TelemetryFlowQuery`:** Do not confuse `client.FlowQuery` (`FLOW.QUERY` / FQL1) with deprecated `client.TelemetryFlowQuery` (`FERRICSTORE.TELEMETRY FLOW_QUERY`).
+
+### Sparse Projection, Explain, and Indexes
 
 Select a sparse result map by adding up to 32 source-specific fields after
 `RETURN RECORD` or `RETURN RECORDS`, for example
@@ -638,10 +799,6 @@ projected, err := ferricstore.ProjectFlowQuery(
 page, err := client.FlowQuery(ctx, projected, params)
 ```
 
-Pass `page.Page.Cursor` as a named parameter to the same query with
-`CURSOR @cursor` before `RETURN RECORDS`. Cursors are authenticated and bound
-to the original query, parameters, ordering, and index generation.
-
 Inspect plans without returning data, or execute a bounded plan only for its
 actual usage counters:
 
@@ -661,6 +818,51 @@ requires rebuilding derived query state, not rewriting authoritative Flow data.
 forms require `PartitionKey`; query-index maintenance is eventual, and the removed
 `IncludeCold` and `ConsistentProjection` behaviors are rejected instead of
 silently changing query guarantees.
+
+## Flow History (`FLOW.HISTORY`)
+
+Use `client.History(ctx, ferricstore.HistoryOptions{...})` to read the durable
+lifecycle event stream of a single Flow via `FLOW.HISTORY`. It works on both
+FerricStore and `ferricstore2` / embedded nodes (`Count: 0` defaults to `100`):
+
+```go
+events, err := client.History(ctx, ferricstore.HistoryOptions{
+	ID:              "order-1",
+	PartitionKey:    "tenant:1",
+	Count:           50,
+	Rev:             ferricstore.Bool(true),
+	Event:           "transitioned",
+	Worker:          "orders-1",
+	Values:          ferricstore.Bool(true),
+	PayloadMaxBytes: ferricstore.Int64(4096),
+	FromEvent:       "1710000000000-0",
+	ToEvent:         "1710000099999-0",
+	FromVersion:     ferricstore.Int64(1),
+	ToVersion:       ferricstore.Int64(10),
+})
+if err != nil {
+	return err
+}
+for _, entry := range events {
+	fmt.Println(entry)
+}
+```
+
+Key `HistoryOptions` fields:
+
+- `ID` (required): target Flow run ID.
+- `PartitionKey`: optional partition key for direct shard routing.
+- `Count`: maximum events to return (`0` defaults to `100`).
+- `Rev`: reverse chronological order when `true`.
+- `Event`, `Worker`: filter to a specific lifecycle event kind or worker ID.
+- `Values`, `PayloadMaxBytes`: include attached named values and cap inline payload bytes.
+- `FromEvent` / `ToEvent`, `FromVersion` / `ToVersion`, `FromMS` / `ToMS`: bound the event-ID, version, or millisecond window.
+
+Do **not** use deprecated `client.FlowHistory` — it calls legacy Elixir-only
+`FERRICSTORE.TELEMETRY FLOW_HISTORY`, which is unsupported on `ferricstore2`
+and embedded nodes. Use `client.History` for `FLOW.HISTORY`, or
+`client.FlowQuery` with `FROM events` when you need FQL1 projections or cursor
+pagination.
 
 ## Native Events and Flow Wake Signals
 

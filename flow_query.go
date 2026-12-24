@@ -3,6 +3,7 @@ package ferricstore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -111,14 +112,53 @@ type FlowQueryError struct {
 	cause        error
 }
 
+// Error formats the structured diagnostic, including Message (falling back to
+// Code when Message is empty), [Code], position "(line X, column Y, byte Z)",
+// Detail, and "Hint: <Hint>" when present.
 func (e *FlowQueryError) Error() string {
 	if e == nil {
 		return ""
 	}
+	var b strings.Builder
 	if e.Message != "" {
-		return e.Message
+		b.WriteString(e.Message)
+		if e.Code != "" {
+			b.WriteString(" [")
+			b.WriteString(e.Code)
+			b.WriteByte(']')
+		}
+	} else if e.Code != "" {
+		b.WriteString(e.Code)
 	}
-	return e.Code
+	if e.Position != nil {
+		if b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		fmt.Fprintf(&b, "(line %d, column %d, byte %d)", e.Position.Line, e.Position.Column, e.Position.Byte)
+	}
+	if e.Detail != "" {
+		if b.Len() > 0 {
+			b.WriteString(": ")
+		}
+		b.WriteString(e.Detail)
+	}
+	if e.Hint != "" {
+		if b.Len() > 0 {
+			if e.Detail != "" {
+				last := e.Detail[len(e.Detail)-1]
+				if last == '.' || last == '!' || last == '?' {
+					b.WriteByte(' ')
+				} else {
+					b.WriteString("; ")
+				}
+			} else {
+				b.WriteString(": ")
+			}
+		}
+		b.WriteString("Hint: ")
+		b.WriteString(e.Hint)
+	}
+	return b.String()
 }
 
 func (e *FlowQueryError) Unwrap() error {
@@ -260,8 +300,12 @@ type FlowQueryIndexStatus struct {
 	Raw                map[string]any
 }
 
-// FlowQuery executes one ordinary FQL1 query. Use FlowExplain or
-// FlowExplainAnalyze for plan inspection.
+// FlowQuery executes one ordinary bounded FQL1 FLOW.QUERY with named scalar
+// params and returns either a record page (where run_id appears under key "id")
+// or an exact count. Structured server diagnostics are returned as
+// *FlowQueryError (inspectable via errors.As). Use FlowQuery rather than the
+// legacy TelemetryFlowQuery wrapper, and use FlowExplain or FlowExplainAnalyze
+// for plan inspection.
 func (c *Client) FlowQuery(ctx context.Context, query string, params map[string]any) (*FlowQueryResult, error) {
 	if hasFlowExplainPrefix(query) {
 		return nil, errors.New("FlowQuery does not accept EXPLAIN; use FlowExplain or FlowExplainAnalyze")
@@ -273,13 +317,18 @@ func (c *Client) FlowQuery(ctx context.Context, query string, params map[string]
 	return decodeFlowQueryResult(value)
 }
 
-// FlowExplain plans an FQL1 query without executing it.
+// FlowExplain runs EXPLAIN on an FQL1 query with named scalar params without
+// executing it, returning the planner decision, estimates, bounds, and any
+// rejection Diagnostic. The input query must not already carry an EXPLAIN
+// prefix.
 func (c *Client) FlowExplain(ctx context.Context, query string, params map[string]any) (*FlowExplainResult, error) {
 	return c.flowExplain(ctx, "EXPLAIN ", query, params)
 }
 
-// FlowExplainAnalyze executes an admitted bounded plan and returns actual
-// usage without returning records or count values.
+// FlowExplainAnalyze runs EXPLAIN ANALYZE on an FQL1 query with named scalar
+// params, executing an admitted bounded plan and returning actual usage
+// counters without returning records or count values. The input query must not
+// already carry an EXPLAIN prefix.
 func (c *Client) FlowExplainAnalyze(ctx context.Context, query string, params map[string]any) (*FlowExplainResult, error) {
 	return c.flowExplain(ctx, "EXPLAIN ANALYZE ", query, params)
 }
@@ -317,8 +366,10 @@ func (c *Client) executeFlowQuery(ctx context.Context, query string, params map[
 	return value, nil
 }
 
-// FlowQueryIndexes returns the bounded OSS index catalog, optionally filtered
-// to all generations of one logical index ID.
+// FlowQueryIndexes runs the admin FLOW.QUERY.INDEXES command to inspect the
+// bounded OSS query-index catalog (generations, build/validation progress,
+// retirement, statistics freshness, covering fields, and codec format),
+// optionally filtered to one logical index ID.
 func (c *Client) FlowQueryIndexes(ctx context.Context, indexIDs ...string) (*FlowQueryIndexStatus, error) {
 	if len(indexIDs) > 1 {
 		return nil, errors.New("FLOW.QUERY.INDEXES accepts at most one index id")
