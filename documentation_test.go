@@ -3,7 +3,6 @@ package ferricstore
 import (
 	"fmt"
 	"go/ast"
-	"go/doc"
 	"go/doc/comment"
 	"go/parser"
 	"go/token"
@@ -66,29 +65,33 @@ func TestExportedFunctionsAndOptionsShowAnExample(t *testing.T) {
 	}
 }
 
-var docLink = regexp.MustCompile(`\[\*?(?:([A-Z]\w*)\.)?([A-Z]\w*)\]`)
+var docLink = regexp.MustCompile(`\[\*?((?:[A-Z]\w*\.)?[A-Z]\w*)\]`)
 
 // TestDocCommentLinksLeadSomewhere fails for a [Name] in a comment that go doc
-// would show with its brackets, because this package has no such name.
+// would show with its brackets, because this package has no such name. Links to
+// struct fields and interface methods fail too: only newer Go versions know them.
 func TestDocCommentLinksLeadSomewhere(t *testing.T) {
 	files := token.NewFileSet()
-	pkg, err := doc.NewFromFiles(files, packageFiles(t, files, false), documentationModule)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lookup := pkg.Parser().LookupSym
-	links := 0
-	check := func(place, text string) {
-		for _, match := range docLink.FindAllStringSubmatch(text, -1) {
-			links++
-			if !lookup(match[1], match[2]) {
-				t.Errorf("%s: the comment links to %s, which is not an exported name", place, match[0])
-			}
+	items := exportedItems(t, files)
+	linkable := make(map[string]bool, len(items))
+	for _, item := range items {
+		if item.named || !strings.Contains(item.name, ".") {
+			linkable[item.name] = true
 		}
 	}
-	check("doc.go", pkg.Doc)
-	for _, item := range exportedItems(t, token.NewFileSet()) {
-		check(fmt.Sprintf("%s: %s", item.position, item.name), item.doc)
+	for _, file := range packageFiles(t, files, false) {
+		if file.Doc != nil {
+			items = append(items, documentedItem{name: "package", position: files.Position(file.Pos()), doc: file.Doc.Text()})
+		}
+	}
+	links := 0
+	for _, item := range items {
+		for _, match := range docLink.FindAllStringSubmatch(item.doc, -1) {
+			links++
+			if !linkable[match[1]] {
+				t.Errorf("%s: the comment on %s links to %s, which is not an exported type, function, method, constant or variable", item.position, item.name, match[0])
+			}
+		}
 	}
 	if links == 0 {
 		t.Fatal("found no links in the comments")

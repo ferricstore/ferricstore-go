@@ -672,7 +672,9 @@ func (c *Client) NamespaceUsage(ctx context.Context, prefix string) (map[string]
 //
 //	flows, err := client.TelemetryFlowQuery(ctx, map[string]any{"type": "email"})
 //
-// Deprecated: use [Client.FlowQuery], which works on both servers.
+// Deprecated: FERRICSTORE.TELEMETRY is an old Elixir-only command, unsupported
+// on ferricstore2 and embedded nodes. Use [Client.FlowQuery], which runs
+// FLOW.QUERY (FQL1) and works on both servers.
 func (c *Client) TelemetryFlowQuery(ctx context.Context, attrs map[string]any) ([]any, error) {
 	args := []any{"FERRICSTORE.TELEMETRY", "FLOW_QUERY"}
 	pairs, err := managementPairArgs(attrs)
@@ -692,7 +694,9 @@ func (c *Client) TelemetryFlowQuery(ctx context.Context, attrs map[string]any) (
 //
 //	events, err := client.FlowHistory(ctx, "order-1001", nil)
 //
-// Deprecated: use [Client.History], which works on both servers.
+// Deprecated: FERRICSTORE.TELEMETRY is an old Elixir-only command, unsupported
+// on ferricstore2 and embedded nodes. Use [Client.History], which runs
+// FLOW.HISTORY and works on both servers.
 func (c *Client) FlowHistory(ctx context.Context, id string, attrs map[string]any) ([]any, error) {
 	args := []any{"FERRICSTORE.TELEMETRY", "FLOW_HISTORY", id}
 	pairs, err := managementPairArgs(attrs)

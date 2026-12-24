@@ -2,8 +2,8 @@ package ferricstore
 
 // PolicySnapshot is the policy of a type as it is in force, defaults included.
 // [Client.SetPolicy] and [Client.PolicyGet] return it. Pass its Generation as
-// [PolicyOptions.ExpectedGeneration] to change the policy only if nobody else
-// did.
+// ExpectedGeneration of [PolicyOptions] to change the policy only if nobody
+// else did.
 type PolicySnapshot struct {
 	// Type is the kind of work the policy is for.
 	Type string
