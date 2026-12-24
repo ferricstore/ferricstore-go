@@ -6,6 +6,19 @@ import (
 	"fmt"
 )
 
+// RefreshTopology loads the map of the cluster now. The client does this by
+// itself at the first command and after a node moved, so call it only before
+// [TopologyNativeExecutor.Route] or to connect at start-up. Calls at the same
+// time share one request.
+//
+//	cluster, err := ferricstore.NewTopologyNativeExecutor([]string{"ferric://node-1:6388"})
+//	if err != nil {
+//		return err
+//	}
+//	defer cluster.Close()
+//	if err := cluster.RefreshTopology(ctx); err != nil {
+//		return fmt.Errorf("no node of the cluster answers: %w", err)
+//	}
 func (e *TopologyNativeExecutor) RefreshTopology(ctx context.Context) error {
 	return e.refreshTopology(ctx, nil)
 }

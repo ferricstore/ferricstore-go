@@ -6,6 +6,20 @@ import (
 	"fmt"
 )
 
+// SlowLogGet returns the commands that took longest, newest first, each as [id,
+// time, duration, command] with both times in microseconds. count limits how
+// many, and nil takes the server's default. What counts as slow is the setting
+// "slowlog-log-slower-than". Needs the FerricStore (Elixir) server.
+//
+//	count := 10
+//	entries, err := client.SlowLogGet(ctx, &count)
+//	if err != nil {
+//		return err
+//	}
+//	for _, entry := range entries.([]any) {
+//		fields := entry.([]any)
+//		fmt.Printf("%d microseconds: %s\n", fields[2], fields[3])
+//	}
 func (c *Client) SlowLogGet(ctx context.Context, count *int) (any, error) {
 	if count != nil && *count < 0 {
 		return nil, errors.New("SLOWLOG GET count must be non-negative")
@@ -17,15 +31,27 @@ func (c *Client) SlowLogGet(ctx context.Context, count *int) (any, error) {
 	return c.typedReply(ctx, args...)
 }
 
+// SlowLogLen returns how many entries the slow log holds. Needs the FerricStore
+// (Elixir) server.
+//
+//	count, err := client.SlowLogLen(ctx)
 func (c *Client) SlowLogLen(ctx context.Context) (int64, error) {
 	value, err := c.typedReply(ctx, "SLOWLOG", "LEN")
 	return nonNegativeInt64Response("SLOWLOG LEN", value, err)
 }
 
+// SlowLogReset empties the slow log, so that the next look shows only new
+// entries. Needs the FerricStore (Elixir) server.
 func (c *Client) SlowLogReset(ctx context.Context) error {
 	return c.typedStatus(ctx, "SLOWLOG", "RESET")
 }
 
+// Select always fails, because FerricStore has one database. It exists for
+// programs ported from Redis; separate data by key prefix instead.
+//
+//	err := client.Select(ctx, 1) // SELECT not supported
+//	_, _ = client.KV().Get(ctx, "staging:order:1001")
+//	_ = err
 func (c *Client) Select(ctx context.Context, db int) error {
 	if db < 0 {
 		return errors.New("database index must be non-negative")
@@ -33,6 +59,11 @@ func (c *Client) Select(ctx context.Context, db int) error {
 	return c.typedStatus(ctx, "SELECT", db)
 }
 
+// Wait always returns 0 at once. In Redis it waits for copies of a write;
+// FerricStore answers a write only after it is stored safely, so there is
+// nothing to wait for.
+//
+//	replicas, err := client.Wait(ctx, 1, 100) // 0
 func (c *Client) Wait(ctx context.Context, replicas, timeoutMS int64) (int64, error) {
 	if replicas < 0 {
 		return 0, errors.New("WAIT replicas must be non-negative")
@@ -44,6 +75,9 @@ func (c *Client) Wait(ctx context.Context, replicas, timeoutMS int64) (int64, er
 	return nonNegativeInt64Response("WAIT", value, err)
 }
 
+// WaitAOF always returns [0, 0]; see [Client.Wait] for the reason.
+//
+//	reply, err := client.WaitAOF(ctx, 1, 0, 100) // [0 0]
 func (c *Client) WaitAOF(ctx context.Context, local, replicas, timeoutMS int64) (any, error) {
 	if local < 0 {
 		return nil, errors.New("WAITAOF local acknowledgements must be non-negative")
@@ -58,32 +92,70 @@ func (c *Client) WaitAOF(ctx context.Context, local, replicas, timeoutMS int64) 
 	return waitAOFResponse(value, err)
 }
 
+// Object returns internal facts about one key: "ENCODING", "FREQ", "IDLETIME"
+// or "REFCOUNT" and then the key. [Client.KeyInfo] tells more. Needs the
+// FerricStore (Elixir) server.
+//
+//	encoding, err := client.Object(ctx, "ENCODING", "order:1001")
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Printf("%s\n", encoding) // embstr
 func (c *Client) Object(ctx context.Context, args ...any) (any, error) {
 	command := append([]any{"OBJECT"}, args...)
 	return c.typedReply(ctx, command...)
 }
 
+// ObjectRefCount returns 1 for a key that exists, and [ErrNil] for one that
+// does not. It is there for programs ported from Redis; use
+// [KeyValueStore.Exists] in new code.
+//
+//	_, err := client.ObjectRefCount(ctx, "order:1001")
+//	missing := errors.Is(err, ferricstore.ErrNil)
+//	_ = missing
 func (c *Client) ObjectRefCount(ctx context.Context, key string) (int64, error) {
 	value, err := c.typedReply(ctx, "OBJECT", "REFCOUNT", key)
 	return nonNegativeInt64Response("OBJECT REFCOUNT", value, err)
 }
 
+// ObjectHelp returns the help text of the OBJECT command. Needs the FerricStore
+// (Elixir) server.
 func (c *Client) ObjectHelp(ctx context.Context) (any, error) {
 	return c.typedReply(ctx, "OBJECT", "HELP")
 }
 
+// Publish sends a message to everyone subscribed to channel now, and returns
+// how many got it. Nobody listening is not an error: it returns 0 and the
+// message is gone. Use [StreamStore.Add] when a message must not be lost, and
+// [Queue.Enqueue] for work.
+//
+//	listeners, err := client.Publish(ctx, "orders", "order:1001 paid")
+//
+// Receive messages with [Client.OpenPubSub]. Needs the FerricStore (Elixir)
+// server.
 func (c *Client) Publish(ctx context.Context, channel, message string) (int64, error) {
 	value, err := c.typedReply(ctx, "PUBLISH", channel, message)
 	return nonNegativeInt64Response("PUBLISH", value, err)
 }
 
-// SPublish publishes to a shard channel (SPUBLISH), a namespace apart from
-// Publish's.
+// SPublish publishes to a shard channel, which only [PubSub.SSubscribe]
+// receives. It returns the number of receivers.
+//
+//	listeners, err := client.SPublish(ctx, "{tenant:acme}:orders", "order:1001 paid")
 func (c *Client) SPublish(ctx context.Context, channel, message string) (int64, error) {
 	value, err := c.typedReply(ctx, "SPUBLISH", channel, message)
 	return nonNegativeInt64Response("SPUBLISH", value, err)
 }
 
+// Subscribe sends SUBSCRIBE on the client's own connection and returns the raw
+// confirmation. It does not deliver messages and does not subscribe again after
+// a lost connection. Use [PubSub.Subscribe] instead:
+//
+//	subscription, err := client.OpenPubSub()
+//	if err != nil {
+//		return err
+//	}
+//	_, err = subscription.Subscribe(ctx, "orders")
 func (c *Client) Subscribe(ctx context.Context, channels ...string) (any, error) {
 	if len(channels) == 0 {
 		return nil, errors.New("SUBSCRIBE requires at least one channel")
@@ -95,6 +167,10 @@ func (c *Client) Subscribe(ctx context.Context, channels ...string) (any, error)
 	return c.typedReply(ctx, args...)
 }
 
+// Unsubscribe ends what [Client.Subscribe] began, for the given channels or for
+// all. It returns the raw confirmation.
+//
+//	_, err := client.Unsubscribe(ctx, "orders")
 func (c *Client) Unsubscribe(ctx context.Context, channels ...string) (any, error) {
 	args := []any{"UNSUBSCRIBE"}
 	for _, channel := range channels {
@@ -103,6 +179,15 @@ func (c *Client) Unsubscribe(ctx context.Context, channels ...string) (any, erro
 	return c.typedReply(ctx, args...)
 }
 
+// PSubscribe sends PSUBSCRIBE on the client's own connection and returns the
+// raw confirmation. Use [PubSub.PSubscribe] instead, which also delivers the
+// messages.
+//
+//	subscription, err := client.OpenPubSub()
+//	if err != nil {
+//		return err
+//	}
+//	_, err = subscription.PSubscribe(ctx, "orders:*")
 func (c *Client) PSubscribe(ctx context.Context, patterns ...string) (any, error) {
 	if len(patterns) == 0 {
 		return nil, errors.New("PSUBSCRIBE requires at least one pattern")
@@ -114,6 +199,10 @@ func (c *Client) PSubscribe(ctx context.Context, patterns ...string) (any, error
 	return c.typedReply(ctx, args...)
 }
 
+// PUnsubscribe ends what [Client.PSubscribe] began, for the given patterns or
+// for all. It returns the raw confirmation.
+//
+//	_, err := client.PUnsubscribe(ctx, "orders:*")
 func (c *Client) PUnsubscribe(ctx context.Context, patterns ...string) (any, error) {
 	args := []any{"PUNSUBSCRIBE"}
 	for _, pattern := range patterns {
@@ -122,6 +211,11 @@ func (c *Client) PUnsubscribe(ctx context.Context, patterns ...string) (any, err
 	return c.typedReply(ctx, args...)
 }
 
+// PubSubChannels lists the channels that have a subscriber now, all of them or
+// those that match a pattern. Channels reached only through patterns are not
+// listed. Needs the FerricStore (Elixir) server.
+//
+//	channels, err := client.PubSubChannels(ctx, "tenant:*")
 func (c *Client) PubSubChannels(ctx context.Context, pattern string) ([]string, error) {
 	args := []any{"PUBSUB", "CHANNELS"}
 	if pattern != "" {
@@ -131,12 +225,23 @@ func (c *Client) PubSubChannels(ctx context.Context, pattern string) ([]string, 
 	return stringArray(value, err)
 }
 
+// PubSubNumSub returns the number of subscribers of each given channel, 0 for
+// one without any. Use it to skip building an expensive message that nobody
+// reads. Needs the FerricStore (Elixir) server.
+//
+//	listeners, err := client.PubSubNumSub(ctx, "prices")
+//	if err != nil || listeners["prices"] == 0 {
+//		return err
+//	}
+//	_, err = client.Publish(ctx, "prices", "EUR 1.0843")
 func (c *Client) PubSubNumSub(ctx context.Context, channels ...string) (map[string]int64, error) {
 	return c.pubSubCounts(ctx, "NUMSUB", channels)
 }
 
-// PubSubShardChannels lists the shard channels with subscribers (PUBSUB
-// SHARDCHANNELS), optionally only those matching pattern.
+// PubSubShardChannels lists the shard channels that have a subscriber, all of
+// them or those that match a pattern.
+//
+//	channels, err := client.PubSubShardChannels(ctx, "")
 func (c *Client) PubSubShardChannels(ctx context.Context, pattern string) ([]string, error) {
 	args := []any{"PUBSUB", "SHARDCHANNELS"}
 	if pattern != "" {
@@ -146,8 +251,10 @@ func (c *Client) PubSubShardChannels(ctx context.Context, pattern string) ([]str
 	return stringArray(value, err)
 }
 
-// PubSubShardNumSub returns the subscriber count of each shard channel (PUBSUB
-// SHARDNUMSUB).
+// PubSubShardNumSub returns the number of subscribers of each given shard
+// channel.
+//
+//	listeners, err := client.PubSubShardNumSub(ctx, "{tenant:acme}:orders")
 func (c *Client) PubSubShardNumSub(ctx context.Context, channels ...string) (map[string]int64, error) {
 	return c.pubSubCounts(ctx, "SHARDNUMSUB", channels)
 }
@@ -190,34 +297,74 @@ func (c *Client) pubSubCounts(ctx context.Context, subcommand string, channels [
 	return out, nil
 }
 
+// PubSubNumPat returns how many pattern subscriptions exist on the server, all
+// clients together. Needs the FerricStore (Elixir) server.
+//
+//	patterns, err := client.PubSubNumPat(ctx)
 func (c *Client) PubSubNumPat(ctx context.Context) (int64, error) {
 	value, err := c.typedReply(ctx, "PUBSUB", "NUMPAT")
 	return nonNegativeInt64Response("PUBSUB NUMPAT", value, err)
 }
 
+// Save does nothing on FerricStore, which stores every write before it answers.
+// It exists for programs ported from Redis.
 func (c *Client) Save(ctx context.Context) error {
 	return c.typedStatus(ctx, "SAVE")
 }
 
+// BgSave does nothing on FerricStore, for the reason given at [Client.Save].
 func (c *Client) BgSave(ctx context.Context) error {
 	return c.typedExpectedStatus(ctx, "Background saving started", "BGSAVE")
 }
 
+// LastSave returns a time in seconds since 1970. FerricStore stores every write
+// at once and has no separate save, so this is about when the server started,
+// and says nothing about your data.
+//
+//	seconds, err := client.LastSave(ctx)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(time.Unix(seconds, 0))
 func (c *Client) LastSave(ctx context.Context) (int64, error) {
 	value, err := c.typedReply(ctx, "LASTSAVE")
 	return nonNegativeInt64Response("LASTSAVE", value, err)
 }
 
+// Memory sends a MEMORY subcommand. "USAGE" with a key returns about how many
+// bytes that key takes, and nil when it is missing; "STATS" returns totals as
+// name, value, name, value. Needs the FerricStore (Elixir) server.
+//
+//	size, err := client.Memory(ctx, "USAGE", "report:2026-12")
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(size, "bytes")
 func (c *Client) Memory(ctx context.Context, args ...any) (any, error) {
 	command := append([]any{"MEMORY"}, args...)
 	return c.typedReply(ctx, command...)
 }
 
+// Module sends a MODULE subcommand. FerricStore has no modules, so "LIST"
+// returns an empty list and the rest are errors.
+//
+//	modules, err := client.Module(ctx, "LIST")
 func (c *Client) Module(ctx context.Context, args ...any) (any, error) {
 	command := append([]any{"MODULE"}, args...)
 	return c.typedReply(ctx, command...)
 }
 
+// FerricStoreDoctor runs the server's own diagnosis: "CHECK" looks at the
+// storage, and "CHECK", "SCOPE" with BITCASK, BLOB_REFS or FLOW_LMDB at one
+// part. Longer jobs run in the background: "START", "CHECK" returns a "job_id",
+// which "STATUS" and "CANCEL" take, and "LIST" shows all. Needs the FerricStore
+// (Elixir) server and an administrator.
+//
+//	report, err := client.FerricStoreDoctor(ctx, "CHECK")
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Printf("%s\n", report.(map[string]any)["status"]) // ok
 func (c *Client) FerricStoreDoctor(ctx context.Context, args ...any) (any, error) {
 	command := append([]any{"FERRICSTORE.DOCTOR"}, args...)
 	return c.typedReply(ctx, command...)

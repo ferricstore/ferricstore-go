@@ -8,6 +8,14 @@ import (
 	"sync"
 )
 
+// Transaction queues key-value commands and runs them as one step with Exec, so
+// that no other client sees half of the change. Get one from
+// [Client.Transaction]. It owns a connection of its own state until Exec or
+// Discard, so always end it, best with a deferred Discard.
+//
+// Needs the FerricStore (Elixir) server; ferricstore2 has only Flows. Flow
+// commands, streams, probabilistic structures, blocking list commands and
+// pub/sub are not allowed inside.
 type Transaction struct {
 	session  commandSession
 	done     chan struct{}
@@ -18,8 +26,35 @@ type Transaction struct {
 	closeErr error
 }
 
-// Watch starts a connection-affine optimistic transaction session. A following
-// Transaction call reuses that same physical session.
+// Watch makes the next transaction fail when one of the keys changes before it
+// runs, for a read-check-write that must not overwrite somebody else's change.
+// Exec then returns a nil slice: read again and repeat.
+//
+//	const balance = "{account:7}:balance"
+//	if err := client.Watch(ctx, balance); err != nil {
+//		return err
+//	}
+//	value, err := client.Command(ctx, "GET", balance)
+//	if err != nil {
+//		return err
+//	}
+//	tx, err := client.Transaction(ctx)
+//	if err != nil {
+//		return err
+//	}
+//	defer tx.Discard(ctx)
+//	if string(value.([]byte)) == "100" {
+//		_, _ = tx.Command(ctx, "SET", balance, "50")
+//	}
+//	results, err := tx.Exec(ctx)
+//	if err == nil && results == nil {
+//		return errors.New("the balance changed meanwhile, try again")
+//	}
+//
+// It holds the whole client until Exec, Discard or [Client.Unwatch]: calls from
+// other goroutines wait or run inside this session. Use a separate client for
+// it. All keys must share one hash slot on a cluster. To change a single key,
+// [KeyValueStore.CAS] is simpler.
 func (c *Client) Watch(ctx context.Context, keys ...string) error {
 	if len(keys) == 0 {
 		return errors.New("WATCH requires at least one key")
@@ -61,6 +96,8 @@ func (c *Client) Watch(ctx context.Context, keys ...string) error {
 	return nil
 }
 
+// Unwatch ends the session that [Client.Watch] began, without a transaction.
+// Call it when the check says there is nothing to do.
 func (c *Client) Unwatch(ctx context.Context) error {
 	if err := c.legacyGate.lock(ctx); err != nil {
 		return err
@@ -86,8 +123,10 @@ func (c *Client) Unwatch(ctx context.Context) error {
 	return err
 }
 
-// Multi starts a connection-affine legacy transaction session. Prefer
-// Transaction, which makes the session lifetime explicit.
+// Multi starts a transaction that the client itself holds: every following
+// command of this client is queued and answers "QUEUED", until [Client.Exec]
+// runs them. Prefer [Client.Transaction], which keeps the queue in a value of
+// its own, so that other goroutines cannot add to it by accident.
 func (c *Client) Multi(ctx context.Context) error {
 	if err := c.legacyGate.lock(ctx); err != nil {
 		return err
@@ -120,6 +159,8 @@ func (c *Client) Multi(ctx context.Context) error {
 	return nil
 }
 
+// Exec runs what was queued after [Client.Multi] and returns the replies in
+// order, or a nil slice when a watched key changed.
 func (c *Client) Exec(ctx context.Context) ([]any, error) {
 	if err := c.legacyGate.lock(ctx); err != nil {
 		return nil, err
@@ -147,6 +188,7 @@ func (c *Client) Exec(ctx context.Context) ([]any, error) {
 	return items, parseErr
 }
 
+// Discard drops what was queued after [Client.Multi], and ends the session.
 func (c *Client) Discard(ctx context.Context) error {
 	if err := c.legacyGate.lock(ctx); err != nil {
 		return err
@@ -258,10 +300,22 @@ func transactionArray(value any, err error) ([]any, error) {
 	return items, nil
 }
 
+// CommandExec sends a command by name through the server's general command
+// entry instead of the special operation it may have in the native protocol.
+// The reply is the same as that of [Client.Command], which is the one to use
+// unless you need [Client.CommandExecWithContext].
+//
+//	reply, err := client.CommandExec(ctx, "GET", "order:1001")
 func (c *Client) CommandExec(ctx context.Context, command string, args ...any) (any, error) {
 	return c.CommandExecWithContext(ctx, command, nil, args...)
 }
 
+// CommandExecWithContext is [Client.CommandExec] with a [RequestContext], which
+// tells a gateway or an audit log for whom the command runs. A nil context is
+// the same as CommandExec.
+//
+//	reply, err := client.CommandExecWithContext(ctx, "GET",
+//		&ferricstore.RequestContext{Subject: "user:42", Tenant: "acme"}, "order:1001")
 func (c *Client) CommandExecWithContext(ctx context.Context, command string, requestContext *RequestContext, args ...any) (any, error) {
 	payload := []any{"COMMAND_EXEC", command}
 	payload = append(payload, args...)
@@ -271,13 +325,42 @@ func (c *Client) CommandExecWithContext(ctx context.Context, command string, req
 	return c.Command(ctx, payload...)
 }
 
+// Transaction starts a transaction: the commands you give it run together when
+// you call Exec. Use it when two keys must change together, such as moving
+// money between accounts. It continues the session of a preceding
+// [Client.Watch].
+//
+//	tx, err := client.Transaction(ctx)
+//	if err != nil {
+//		return err
+//	}
+//	defer tx.Discard(ctx) // no effect after Exec
+//	if _, err := tx.Command(ctx, "DECRBY", "{shop}:stock:book", 1); err != nil {
+//		return err
+//	}
+//	if _, err := tx.Command(ctx, "RPUSH", "{shop}:to-ship", "order:1001"); err != nil {
+//		return err
+//	}
+//	results, err := tx.Exec(ctx)
+//
+// On a cluster use [Client.TransactionForKeys]. Over HTTP it fails, because a
+// transaction belongs to one connection.
 func (c *Client) Transaction(ctx context.Context) (*Transaction, error) {
 	return c.transactionForKeys(ctx, nil)
 }
 
-// TransactionForKeys starts a transaction pinned to the hash slot containing
-// keys. Topology clients require this method unless a preceding Watch already
-// established the affine session.
+// TransactionForKeys starts a transaction on the node that owns keys. A cluster
+// client needs it to know where to go. All keys must share one hash slot, which
+// a common tag in braces ensures.
+//
+//	tx, err := client.TransactionForKeys(ctx, "{order:1001}:status", "{order:1001}:log")
+//	if err != nil {
+//		return err
+//	}
+//	defer tx.Discard(ctx)
+//	_, _ = tx.Command(ctx, "SET", "{order:1001}:status", "shipped")
+//	_, _ = tx.Command(ctx, "RPUSH", "{order:1001}:log", "shipped")
+//	_, err = tx.Exec(ctx)
 func (c *Client) TransactionForKeys(ctx context.Context, keys ...string) (*Transaction, error) {
 	if len(keys) == 0 {
 		return nil, errors.New("TransactionForKeys requires at least one key")
@@ -376,6 +459,19 @@ func (s *clientCommandSession) finish() {
 	})
 }
 
+// Command adds one command to the transaction. It returns "QUEUED", not the
+// result, which [Transaction.Exec] delivers. An error means the server refused
+// the command; discard the transaction then.
+//
+//	tx, err := client.Transaction(ctx)
+//	if err != nil {
+//		return err
+//	}
+//	defer tx.Discard(ctx)
+//	if _, err := tx.Command(ctx, "INCR", "orders:total"); err != nil {
+//		return err
+//	}
+//	_, err = tx.Exec(ctx)
 func (t *Transaction) Command(ctx context.Context, args ...any) (any, error) {
 	if err := validateCommandArgs(args); err != nil {
 		return nil, err
@@ -418,6 +514,22 @@ func (t *Transaction) Command(ctx context.Context, args ...any) (any, error) {
 	return value, nil
 }
 
+// Exec runs the queued commands as one step and returns their replies in order.
+// A nil slice without an error means a watched key changed and nothing ran. A
+// command that fails while running does not undo the others.
+//
+//	tx, err := client.Transaction(ctx)
+//	if err != nil {
+//		return err
+//	}
+//	defer tx.Discard(ctx)
+//	_, _ = tx.Command(ctx, "SET", "{shop}:open", "1")
+//	_, _ = tx.Command(ctx, "INCR", "{shop}:openings")
+//	results, err := tx.Exec(ctx)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(results[1]) // the number of openings
 func (t *Transaction) Exec(ctx context.Context) ([]any, error) {
 	if err := t.opMu.LockContext(ctx); err != nil {
 		return nil, err
@@ -440,6 +552,14 @@ func (t *Transaction) Exec(ctx context.Context) ([]any, error) {
 	return items, nil
 }
 
+// Discard drops the queued commands and frees the session. After Exec it does
+// nothing, so it is safe to defer.
+//
+//	tx, err := client.Transaction(ctx)
+//	if err != nil {
+//		return err
+//	}
+//	defer tx.Discard(ctx)
 func (t *Transaction) Discard(ctx context.Context) error {
 	if err := t.opMu.LockContext(ctx); err != nil {
 		return err

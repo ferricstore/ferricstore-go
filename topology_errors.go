@@ -6,14 +6,20 @@ import (
 	"sort"
 )
 
-// TopologyWriteFailure identifies the route and keys affected by one failed
-// shard operation within a partially completed cross-shard write.
+// TopologyWriteFailure is the part of a write that failed on one shard, inside
+// a [TopologyPartialWriteError].
 type TopologyWriteFailure struct {
+	// Route is the shard and node that failed.
 	Route RoutingRoute
-	Keys  []string
-	Err   error
+	// Keys are the keys this shard should have changed; repeat the command for
+	// these.
+	Keys []string
+	// Err is the reason, for example a lost connection. The keys may be changed
+	// all the same in that case.
+	Err error
 }
 
+// Error names the shard and the reason.
 func (e *TopologyWriteFailure) Error() string {
 	if e == nil {
 		return ""
@@ -28,6 +34,7 @@ func (e *TopologyWriteFailure) Error() string {
 	)
 }
 
+// Unwrap returns Err, for [errors.Is] and [errors.As].
 func (e *TopologyWriteFailure) Unwrap() error {
 	if e == nil {
 		return nil
@@ -67,12 +74,28 @@ func topologyKeyWriteFailure(
 	return &TopologyWriteFailure{Route: route, Keys: stringKeys, Err: err}
 }
 
-// TopologyPartialWriteError reports the observable result of an explicitly
-// enabled cross-shard destructive command when one or more shards fail.
+// TopologyPartialWriteError says that one DEL or UNLINK over several shards
+// worked on some and failed on others. It happens only with
+// [CrossShardWritePerShard].
+//
+//	_, err := client.Delete(ctx, "cart:17", "cart:18", "cart:19")
+//	var partial *ferricstore.TopologyPartialWriteError
+//	if errors.As(err, &partial) {
+//		for _, failure := range partial.Failures {
+//			var shard *ferricstore.TopologyWriteFailure
+//			if errors.As(failure, &shard) {
+//				_, err = client.Delete(ctx, shard.Keys...) // deleting twice does no harm
+//			}
+//		}
+//	}
 type TopologyPartialWriteError struct {
-	Command   string
+	// Command is the name of the command, such as "DEL".
+	Command string
+	// Succeeded is the sum of the replies of the shards that worked: for DEL,
+	// the number of keys removed.
 	Succeeded int64
-	Failures  []error
+	// Failures holds a [TopologyWriteFailure] for each shard that failed.
+	Failures []error
 }
 
 func newTopologyPartialWriteError(command string, succeeded int64, failures []error) *TopologyPartialWriteError {
@@ -141,6 +164,7 @@ func topologyErrorText(err error) string {
 	return err.Error()
 }
 
+// Error names the command and how many shards failed.
 func (e *TopologyPartialWriteError) Error() string {
 	if e == nil {
 		return ""
@@ -148,6 +172,7 @@ func (e *TopologyPartialWriteError) Error() string {
 	return fmt.Sprintf("cross-shard %s partially completed: %d successful mutations, %d shard failures", e.Command, e.Succeeded, len(e.Failures))
 }
 
+// Unwrap returns Failures, so that [errors.As] finds a [TopologyWriteFailure].
 func (e *TopologyPartialWriteError) Unwrap() []error {
 	if e == nil {
 		return nil

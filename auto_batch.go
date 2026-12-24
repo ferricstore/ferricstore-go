@@ -19,14 +19,41 @@ const (
 
 var errAutoBatchClosed = errors.New("ferricstore autobatch executor is closed")
 
+// AutoBatchOptions sets how an [AutoBatchExecutor] groups commands. The zero
+// value is a good start; change it after measuring.
+//
+//	client := ferricstore.NewAutoBatchClient("127.0.0.1:6388", ferricstore.AutoBatchOptions{
+//		MaxSize:       500,                  // larger batches for an import
+//		FlushInterval: 5 * time.Millisecond, // and time to fill them
+//	})
+//	defer client.Close()
 type AutoBatchOptions struct {
-	MaxSize         int
-	FlushInterval   time.Duration
-	QueueSize       int
-	FlushTimeout    time.Duration
+	// MaxSize sends a batch as soon as it holds this many commands. The default
+	// is 100.
+	MaxSize int
+	// FlushInterval sends a smaller batch when its first command has waited
+	// this long. It is the delay a lone command pays. The default is 1
+	// millisecond.
+	FlushInterval time.Duration
+	// QueueSize is how many commands may wait to join a batch. The default is
+	// 4,096; when it is full, callers wait.
+	QueueSize int
+	// FlushTimeout limits how long sending one batch may take. The default is
+	// 30 seconds.
+	FlushTimeout time.Duration
+	// ShutdownTimeout limits how long Close may take to send what still waits.
+	// The default is 30 seconds.
 	ShutdownTimeout time.Duration
 }
 
+// AutoBatchExecutor joins commands from many goroutines into batches behind
+// their backs. Each caller waits for its own reply as usual, so nothing in the
+// calling code changes. It raises the throughput of many small concurrent
+// commands and adds up to FlushInterval to a lone one. Blocking commands, such
+// as a claim that waits, go around the batch.
+//
+// [NewAutoBatchClient] puts one behind a [Client]; a server that creates Flows
+// in web requests can use that.
 type AutoBatchExecutor struct {
 	client          *Client
 	requests        chan autoBatchRequest
@@ -55,6 +82,15 @@ type autoBatchResult struct {
 	err   error
 }
 
+// NewAutoBatchExecutor returns a batching layer in front of client and starts
+// its goroutine. Close it before you close client. Use [NewAutoBatchClient]
+// when you do not need the plain client as well.
+//
+//	batches := ferricstore.NewAutoBatchExecutor(client, ferricstore.AutoBatchOptions{})
+//	defer batches.Close()
+//	events := ferricstore.NewClientWithExecutor(batches)
+//
+//	_, err := events.KV().Incr(ctx, "views:home")
 func NewAutoBatchExecutor(client *Client, opt AutoBatchOptions) *AutoBatchExecutor {
 	if opt.MaxSize <= 0 {
 		opt.MaxSize = defaultAutoBatchMaxSize
@@ -88,11 +124,37 @@ func NewAutoBatchExecutor(client *Client, opt AutoBatchOptions) *AutoBatchExecut
 	return exec
 }
 
+// NewAutoBatchClient returns a client whose concurrent commands travel in
+// batches, for a process where many goroutines send small commands at the same
+// time. Its Close sends what still waits and then closes the connection.
+//
+//	client := ferricstore.NewAutoBatchClient("127.0.0.1:6388", ferricstore.AutoBatchOptions{},
+//		ferricstore.WithCodec(ferricstore.JSONCodec{}))
+//	defer client.Close()
+//
+//	var group sync.WaitGroup
+//	for page := range 1_000 {
+//		group.Add(1)
+//		go func() {
+//			defer group.Done()
+//			_, _ = client.KV().Incr(ctx, fmt.Sprintf("views:%d", page))
+//		}()
+//	}
+//	group.Wait() // about 10 round trips, not 1,000
 func NewAutoBatchClient(addr string, batch AutoBatchOptions, opts ...ClientOption) *Client {
 	base := NewClient(addr, opts...)
 	return newAutoBatchClient(base, batch)
 }
 
+// NewAutoBatchClientFromURL is [NewAutoBatchClient] for a URL, with the rules
+// of [NewClientFromURL].
+//
+//	client, err := ferricstore.NewAutoBatchClientFromURL(os.Getenv("FERRICSTORE_URL"),
+//		ferricstore.AutoBatchOptions{MaxSize: 200})
+//	if err != nil {
+//		return err
+//	}
+//	defer client.Close()
 func NewAutoBatchClientFromURL(rawurl string, batch AutoBatchOptions, opts ...ClientOption) (*Client, error) {
 	base, err := NewClientFromURL(rawurl, opts...)
 	if err != nil {
@@ -113,6 +175,13 @@ func newAutoBatchClient(base *Client, batch AutoBatchOptions) *Client {
 	return client
 }
 
+// Do sends one command with the next batch and waits for its own reply. One
+// failing command does not fail the others. When ctx ends first, Do returns at
+// once, but the command may still be sent.
+//
+//	batches := ferricstore.NewAutoBatchExecutor(client, ferricstore.AutoBatchOptions{})
+//	defer batches.Close()
+//	total, err := batches.Do(ctx, "INCRBY", "revenue:2026-12", 4_200)
 func (e *AutoBatchExecutor) Do(ctx context.Context, args ...any) (any, error) {
 	value, _, err := e.doWithState(ctx, args...)
 	return value, err
@@ -149,6 +218,9 @@ func (e *AutoBatchExecutor) doTypedWithState(
 	}
 }
 
+// Close sends the commands that still wait, for up to ShutdownTimeout, and
+// refuses new ones. It returns the error of that last batch, and does not close
+// the client behind it.
 func (e *AutoBatchExecutor) Close() error {
 	e.closeOnce.Do(func() {
 		e.submitMu.Lock()
