@@ -19,102 +19,206 @@ const (
 	flowQueryMaxParameterValue = 65_535
 )
 
-// FlowQueryPage describes continuation state for a bounded query page.
+// FlowQueryPage says whether more Flows match, and where the next page starts.
 type FlowQueryPage struct {
+	// HasMore is true when more records follow this page.
 	HasMore bool
-	Cursor  string
+	// Cursor is where the next page starts. Send the same query again with
+	// CURSOR @cursor before RETURN and this as the parameter "cursor". It lasts
+	// five minutes on ferricstore2.
+	Cursor string
 }
 
-// FlowQueryQuality describes the exactness and freshness guarantees attached
-// to one query result.
+// FlowQueryQuality says how far you can rely on an answer: ferricstore2 reads
+// the records themselves, FerricStore an index that follows them.
 type FlowQueryQuality struct {
-	Exactness  string
-	Freshness  string
-	Coverage   string
+	// Exactness is "authoritative" when the records themselves were read, and
+	// "projected_exact" when it was an exact index of them.
+	Exactness string
+	// Freshness is "current" when every answered write is in the answer.
+	// "projection_watermark" means that a write of the last moment may still be
+	// missing.
+	Freshness string
+	// Coverage is "complete" when all matching Flows were considered.
+	Coverage string
+	// Pagination is "live_seek": pages read live records, so a Flow that
+	// changes while you page can appear twice or not at all. It is empty for a
+	// count.
 	Pagination string
 }
 
-// FlowQueryUsage contains the server-enforced resource counters for one query.
+// FlowQueryUsage says what a query cost the server. Look at ScannedEntries
+// first: when it is much higher than ResultRecords, the query reads far more
+// than it returns. ferricstore2 leaves the counters 0 that it does not keep.
 type FlowQueryUsage struct {
-	RangeSeeks           int64
-	RangePages           int64
-	ScannedEntries       int64
-	ScannedBytes         int64
-	HydratedRecords      int64
-	ResidualChecks       int64
-	DuplicateEntries     int64
-	ResultRecords        int64
-	ResponseBytes        int64
+	// RangeSeeks is how many ranges of the index were read.
+	RangeSeeks int64
+	// RangePages is how many blocks those ranges had.
+	RangePages int64
+	// ScannedEntries is how many Flows or events were looked at.
+	ScannedEntries int64
+	// ScannedBytes is the size of what was looked at, in bytes.
+	ScannedBytes int64
+	// HydratedRecords is how many whole records were read because the index had
+	// not all fields.
+	HydratedRecords int64
+	// ResidualChecks is how many conditions were tested on single Flows,
+	// because the index could not.
+	ResidualChecks int64
+	// DuplicateEntries is how many Flows were found more than once and dropped,
+	// as with IN.
+	DuplicateEntries int64
+	// ResultRecords is how many records the answer has.
+	ResultRecords int64
+	// ResponseBytes is the size of the answer in bytes.
+	ResponseBytes int64
+	// MemoryHighWaterBytes is the most memory the query used at once, in bytes.
 	MemoryHighWaterBytes int64
-	WallTimeUS           int64
+	// WallTimeUS is how long the query ran, in microseconds.
+	WallTimeUS int64
 }
 
-// FlowQueryResult is the versioned result of an ordinary FQL1 query. Exactly
-// one of Records or Count is populated.
+// FlowQueryResult is the answer to [Client.FlowQuery]. A query with RETURN
+// COUNT fills Count, and every other one Records and Page.
 type FlowQueryResult struct {
+	// Version is the format of the answer, "ferric.flow.query.result/v1".
 	Version string
+	// Records are the Flows or events that match, each as a map of its fields.
+	// The id of a Flow is under "id", also when you asked for run_id. Texts are
+	// []byte. It is empty when nothing matches, and payloads are never in it:
+	// read those with [Client.Get].
 	Records []map[string]any
-	Page    *FlowQueryPage
-	Count   *int64
+	// Page says whether more records follow; nil for a count.
+	Page *FlowQueryPage
+	// Count is how many Flows match, for a query with RETURN COUNT; otherwise
+	// nil.
+	Count *int64
+	// Quality says how far you can rely on the answer.
 	Quality FlowQueryQuality
-	Usage   FlowQueryUsage
-	Raw     map[string]any
+	// Usage says what the query cost the server.
+	Usage FlowQueryUsage
+	// Raw is the whole answer of the server, for fields this type has no name
+	// for.
+	Raw map[string]any
 }
 
-// FlowExplainCapabilities describes the specialized executor contracts a
-// bounded point, history, or fixed-index plan requested and can use.
+// FlowExplainCapabilities lists what a plan needs from the server and whether
+// the server has it. Few plans need anything.
 type FlowExplainCapabilities struct {
+	// Requested is what the plan needs.
 	Requested []string
+	// Available is the part of it that the server has.
 	Available []string
-	Missing   []string
-	Raw       map[string]any
+	// Missing is the part the server lacks; empty when the query can run.
+	Missing []string
+	// Raw is what the server sent, for fields this type has no name for.
+	Raw map[string]any
 }
 
-// FlowExplainResult is the redacted result of EXPLAIN or EXPLAIN ANALYZE.
-// Raw retains fields added by future compatible server revisions.
+// FlowExplainResult is the plan of a query, from [Client.FlowExplain] or
+// [Client.FlowExplainAnalyze]. Values of the query are replaced by "redacted",
+// so it can go into a ticket. The maps differ between servers: print them, and
+// do not build on their keys.
 type FlowExplainResult struct {
-	Version          string
+	// Version is the format of the plan, "ferric.flow.explain/v1".
+	Version string
+	// QueryFingerprint is the same for queries of the same form, whatever their
+	// values. Use it to group them in logs.
 	QueryFingerprint string
-	Status           string
-	Plan             map[string]any
-	Estimate         map[string]any
-	Stats            map[string]any
-	Quality          *FlowQueryQuality
-	Bounds           map[string]any
-	Pressure         map[string]any
-	Decision         map[string]any
-	Alternatives     []map[string]any
-	Capabilities     *FlowExplainCapabilities
-	Actual           *FlowQueryUsage
-	Diagnostic       *FlowQueryError
-	Raw              map[string]any
+	// Status is "planned" after FlowExplain and "executed" after
+	// FlowExplainAnalyze.
+	Status string
+	// Plan says how the query is answered. "constrained_dimensions" are the
+	// conditions that choose what is read, and "residual_predicates" those
+	// tested on each Flow after that. "order" is "native" when the page is read
+	// in its order, and "bounded_top_k" when all matching Flows are read first.
+	Plan map[string]any
+	// Estimate is what the server expects the query to read.
+	Estimate map[string]any
+	// Stats says where the estimate comes from.
+	Stats map[string]any
+	// Quality says how far you could rely on the answer; nil when the plan does
+	// not say.
+	Quality *FlowQueryQuality
+	// Bounds are the limits the server sets for this query, such as the most
+	// records it returns.
+	Bounds map[string]any
+	// Pressure says whether the server is busy: "state" is "normal" when it is
+	// not.
+	Pressure map[string]any
+	// Decision says which plan was chosen, and why.
+	Decision map[string]any
+	// Alternatives are the plans that were not chosen, with the reason.
+	// ferricstore2 has one way to answer and leaves it empty.
+	Alternatives []map[string]any
+	// Capabilities lists what the plan needs from the server; nil when it needs
+	// nothing special.
+	Capabilities *FlowExplainCapabilities
+	// Actual is what the query really cost, after FlowExplainAnalyze; nil after
+	// FlowExplain.
+	Actual *FlowQueryUsage
+	// Diagnostic says why the server would refuse to run the plan; nil when it
+	// would run. A query with a mistake gives an error instead.
+	Diagnostic *FlowQueryError
+	// Raw is the whole answer of the server, for fields this type has no name
+	// for.
+	Raw map[string]any
 }
 
-// FlowQueryErrorPosition identifies a one-based FQL diagnostic location.
+// FlowQueryErrorPosition is the place of a mistake in a query. All three
+// numbers start at 1.
 type FlowQueryErrorPosition struct {
-	Byte   int64
-	Line   int64
+	// Byte counts bytes from the start of the query.
+	Byte int64
+	// Line is the line of the query.
+	Line int64
+	// Column counts characters within the line.
 	Column int64
 }
 
-// FlowQueryError preserves the server's actionable, value-redacted query
-// diagnostic while unwrapping to the original transport error.
+// FlowQueryError is a query the server refused, with what is wrong and often
+// how to fix it. Get it with [errors.As].
+//
+//	_, err := client.FlowQuery(ctx, "SELECT * FROM runs", nil)
+//	var refused *ferricstore.FlowQueryError
+//	if errors.As(err, &refused) {
+//		fmt.Println(refused.Code) // invalid_syntax
+//		fmt.Println(refused.Hint) // Use FROM runs|events WHERE ...
+//	}
+//
+// It holds none of the values of your query, so it can go into a log. Sending
+// the same query again does not help, unless Retryable is true.
 type FlowQueryError struct {
-	Code         string
-	Message      string
-	Detail       string
-	Hint         string
-	Retryable    bool
-	SafeToRetry  bool
+	// Code names the mistake, such as "invalid_syntax",
+	// "unsupported_query_shape", "missing_parameter" or "query_cursor_expired".
+	// Decide on this, not on the texts, which can change.
+	Code string
+	// Message is the mistake in one line.
+	Message string
+	// Detail says what is wrong in this query. Older servers leave it empty for
+	// some mistakes.
+	Detail string
+	// Hint says what to write instead. Older servers leave it empty for some
+	// mistakes.
+	Hint string
+	// Retryable is true when the same query can work later, for example when
+	// the server is busy now.
+	Retryable bool
+	// SafeToRetry is true when sending it again can do no harm.
+	SafeToRetry bool
+	// RetryAfterMS is how long to wait before that, in milliseconds, or 0.
 	RetryAfterMS int64
-	Position     *FlowQueryErrorPosition
-	Context      map[string]any
-	cause        error
+	// Position is where in the query the mistake is; nil when it is not in one
+	// place.
+	Position *FlowQueryErrorPosition
+	// Context has limits and names a program can use, such as
+	// "supported_fields" or "missing_parameters". It is often empty.
+	Context map[string]any
+	cause   error
 }
 
-// Error formats the structured diagnostic, including Message (falling back to
-// Code when Message is empty), [Code], position "(line X, column Y, byte Z)",
-// Detail, and "Hint: <Hint>" when present.
+// Error returns the message with the code, the position, the detail and the
+// hint, as far as the server sent them.
 func (e *FlowQueryError) Error() string {
 	if e == nil {
 		return ""
@@ -161,6 +265,8 @@ func (e *FlowQueryError) Error() string {
 	return b.String()
 }
 
+// Unwrap returns the error of the transport underneath, such as a [NativeError]
+// or an [HTTPError].
 func (e *FlowQueryError) Unwrap() error {
 	if e == nil {
 		return nil
@@ -168,144 +274,287 @@ func (e *FlowQueryError) Unwrap() error {
 	return e.cause
 }
 
-// FlowQueryIndexRegistry identifies the durable catalog snapshot observed by
-// FLOW.QUERY.INDEXES.
+// FlowQueryIndexRegistry is the version of the list of indexes.
 type FlowQueryIndexRegistry struct {
-	Epoch          uint64
+	// Epoch goes up when the list is started anew.
+	Epoch uint64
+	// CatalogVersion goes up when an index is added, changed or removed.
 	CatalogVersion uint64
 }
 
-// FlowQueryIndexServices reports availability of each catalog subsystem.
+// FlowQueryIndexServices says whether the parts of the server that keep the
+// indexes work. Each is "ready" when all is well.
 type FlowQueryIndexServices struct {
-	Registry         string
-	LifecycleWorker  string
-	StatisticsStore  string
+	// Registry is the part that knows the indexes.
+	Registry string
+	// LifecycleWorker is the part that builds and removes them.
+	LifecycleWorker string
+	// StatisticsStore is the part that keeps their statistics.
+	StatisticsStore string
+	// StatisticsWorker is the part that collects their statistics.
 	StatisticsWorker string
-	Raw              map[string]any
+	// Raw is what the server sent, for fields this type has no name for.
+	Raw map[string]any
 }
 
-// FlowQueryIndexField describes one ordered composite-key component.
+// FlowQueryIndexField is one field of an index. Their order matters: an index
+// helps a query that sets its first fields.
 type FlowQueryIndexField struct {
-	Name      string
+	// Name is the field, such as "partition_key" or "state".
+	Name string
+	// Direction is "asc" or "desc".
 	Direction string
-	Encoding  string
-	Raw       map[string]any
+	// Encoding is "hashed" for a field that can only be compared for equality,
+	// and "ordered" for one that also has ranges and an order.
+	Encoding string
+	// Raw is what the server sent, for fields this type has no name for.
+	Raw map[string]any
 }
 
-// FlowQueryIndexFormat identifies the derived storage codecs used by one
-// index generation. Counter is empty when the index has no count prefix.
+// FlowQueryIndexFormat names the storage formats of an index. It matters only
+// when you report a problem of the server.
 type FlowQueryIndexFormat struct {
+	// QueryRow is the format of the rows a query reads.
 	QueryRow string
-	Key      string
-	Entry    string
-	Reverse  string
-	Counter  string
-	Raw      map[string]any
+	// Key is the format of the keys of the index.
+	Key string
+	// Entry is the format of its entries.
+	Entry string
+	// Reverse is the format of the list that finds the entries of one Flow.
+	Reverse string
+	// Counter is the format of its counters; empty when it keeps none.
+	Counter string
+	// Raw is what the server sent, for fields this type has no name for.
+	Raw map[string]any
 }
 
-// FlowQueryIndexCoverage summarizes shard build and validation coverage.
+// FlowQueryIndexCoverage says for how much of the data an index is ready.
 type FlowQueryIndexCoverage struct {
+	// CompleteShards is how many parts of the data are done.
 	CompleteShards uint64
-	TotalShards    uint64
-	Validation     string
-	Raw            map[string]any
+	// TotalShards is how many parts there are.
+	TotalShards uint64
+	// Validation is "passed" once the index was compared with the records.
+	Validation string
+	// Raw is what the server sent, for fields this type has no name for.
+	Raw map[string]any
 }
 
-// FlowQueryIndexBuild reports durable build progress.
+// FlowQueryIndexBuild says how far the building of an index is. Watch it after
+// an upgrade that adds one.
 type FlowQueryIndexBuild struct {
-	Scope           string
-	PhaseCounts     map[string]uint64
-	CurrentPhases   []string
+	// Scope is what is built, such as "catalog_build".
+	Scope string
+	// PhaseCounts is how many parts of the data are in each phase, such as
+	// {"done": 16}.
+	PhaseCounts map[string]uint64
+	// CurrentPhases are the phases some part is in now.
+	CurrentPhases []string
+	// CompletedShards is how many parts of the data are done.
 	CompletedShards uint64
-	TotalShards     uint64
-	ScannedRecords  uint64
-	WrittenEntries  uint64
-	WrittenBytes    uint64
-	Raw             map[string]any
+	// TotalShards is how many parts there are.
+	TotalShards uint64
+	// ScannedRecords is how many Flows were read for it.
+	ScannedRecords uint64
+	// WrittenEntries is how many entries were written.
+	WrittenEntries uint64
+	// WrittenBytes is the size of those entries in bytes.
+	WrittenBytes uint64
+	// Raw is what the server sent, for fields this type has no name for.
+	Raw map[string]any
 }
 
-// FlowQueryIndexValidation reports exact catalog validation progress.
+// FlowQueryIndexValidation says how the comparison of an index with the records
+// went. A server does not use an index that failed it.
 type FlowQueryIndexValidation struct {
-	Scope           string
-	Status          string
-	PhaseCounts     map[string]uint64
-	CurrentPhases   []string
+	// Scope is what is compared, such as "catalog_build".
+	Scope string
+	// Status is "passed" when index and records agree.
+	Status string
+	// PhaseCounts is how many parts of the data are in each phase.
+	PhaseCounts map[string]uint64
+	// CurrentPhases are the phases some part is in now.
+	CurrentPhases []string
+	// CompletedShards is how many parts of the data are done.
 	CompletedShards uint64
-	TotalShards     uint64
-	CheckedRecords  uint64
-	CheckedEntries  uint64
-	Mismatches      uint64
-	FailureReason   string
-	ValidatedAtMS   *uint64
-	Raw             map[string]any
+	// TotalShards is how many parts there are.
+	TotalShards uint64
+	// CheckedRecords is how many Flows were compared.
+	CheckedRecords uint64
+	// CheckedEntries is how many entries of the index were compared.
+	CheckedEntries uint64
+	// Mismatches is how many differed. Anything but 0 is a fault of the server:
+	// report it.
+	Mismatches uint64
+	// FailureReason says why it failed, or is empty.
+	FailureReason string
+	// ValidatedAtMS is when it ended, in milliseconds since 1970; nil when it
+	// has not.
+	ValidatedAtMS *uint64
+	// Raw is what the server sent, for fields this type has no name for.
+	Raw map[string]any
 }
 
-// FlowQueryIndexRetirement reports deletion progress for retired generations.
+// FlowQueryIndexRetirement says how far the removal of an old index is. The
+// numbers are nil for an index that stays.
 type FlowQueryIndexRetirement struct {
-	Status               string
-	PhaseCounts          map[string]uint64
-	CurrentPhases        []string
-	CompletedShards      *uint64
-	TotalShards          *uint64
-	DeletedEntries       *uint64
-	DeletedBytes         *uint64
+	// Status is "not_applicable" for an index that is in use.
+	Status string
+	// PhaseCounts is how many parts of the data are in each phase.
+	PhaseCounts map[string]uint64
+	// CurrentPhases are the phases some part is in now.
+	CurrentPhases []string
+	// CompletedShards is how many parts of the data are done.
+	CompletedShards *uint64
+	// TotalShards is how many parts there are.
+	TotalShards *uint64
+	// DeletedEntries is how many entries were deleted.
+	DeletedEntries *uint64
+	// DeletedBytes is the size of those entries in bytes.
+	DeletedBytes *uint64
+	// RewrittenReverseRows is how many lists of the entries of one Flow were
+	// written again without this index.
 	RewrittenReverseRows *uint64
-	Raw                  map[string]any
+	// Raw is what the server sent, for fields this type has no name for.
+	Raw map[string]any
 }
 
-// FlowQueryIndexStatistics reports bounded index selectivity sample freshness.
+// FlowQueryIndexStatistics says how much the server knows about the data in an
+// index. With old or missing statistics it may choose a slower plan, and the
+// answers stay right.
 type FlowQueryIndexStatistics struct {
-	Status              string
-	Samples             uint64
-	FreshSamples        uint64
-	StaleSamples        uint64
-	FutureSamples       uint64
+	// Status is "missing", "stale" or "fresh".
+	Status string
+	// Samples is how many samples it has.
+	Samples uint64
+	// FreshSamples is how many of them are recent enough to be used.
+	FreshSamples uint64
+	// StaleSamples is how many are too old.
+	StaleSamples uint64
+	// FutureSamples is how many carry a time that has not come yet, which means
+	// that a clock was changed.
+	FutureSamples uint64
+	// OldestCollectedAtMS is when the oldest sample was taken, in milliseconds
+	// since 1970; nil without samples.
 	OldestCollectedAtMS *uint64
+	// NewestCollectedAtMS is when the newest sample was taken; nil without
+	// samples.
 	NewestCollectedAtMS *uint64
-	OldestAgeMS         *uint64
-	NewestAgeMS         *uint64
-	Raw                 map[string]any
+	// OldestAgeMS is how old the oldest sample is, in milliseconds; nil without
+	// samples.
+	OldestAgeMS *uint64
+	// NewestAgeMS is how old the newest sample is, in milliseconds; nil without
+	// samples.
+	NewestAgeMS *uint64
+	// Raw is what the server sent, for fields this type has no name for.
+	Raw map[string]any
 }
 
-// FlowQueryIndex is the typed identity, storage format, lifecycle progress,
-// and statistics summary of one index generation.
+// FlowQueryIndex is one index that answers queries, with how it is built and
+// kept.
 type FlowQueryIndex struct {
-	ID             string
-	Version        uint64
-	BuildID        string
-	Source         string
-	State          string
-	Queryable      bool
-	Fields         []FlowQueryIndexField
-	Workloads      []string
-	CountPrefixes  []int64
+	// ID is the name of the index, such as "flow_runs_tenant_state_updated".
+	ID string
+	// Version is the number of its present form.
+	Version uint64
+	// BuildID names this build of it.
+	BuildID string
+	// Source is what it holds: "runs" or "events".
+	Source string
+	// State is "active" when it is in use.
+	State string
+	// Queryable is true when queries may use it now.
+	Queryable bool
+	// Fields are its fields, in order.
+	Fields []FlowQueryIndexField
+	// Workloads are the server's names for the kinds of query it was made for.
+	Workloads []string
+	// CountPrefixes says for which first fields it keeps counts: 2 means that a
+	// count by its first two fields reads one number.
+	CountPrefixes []int64
+	// CoveringFields are the fields it holds itself. A query that returns only
+	// these reads no whole records.
 	CoveringFields []string
-	Format         FlowQueryIndexFormat
-	Coverage       FlowQueryIndexCoverage
-	Build          FlowQueryIndexBuild
-	Validation     FlowQueryIndexValidation
-	Retirement     FlowQueryIndexRetirement
-	Statistics     FlowQueryIndexStatistics
-	Raw            map[string]any
+	// Format names its storage formats.
+	Format FlowQueryIndexFormat
+	// Coverage says for how much of the data it is ready.
+	Coverage FlowQueryIndexCoverage
+	// Build says how far it is built.
+	Build FlowQueryIndexBuild
+	// Validation says how the comparison with the records went.
+	Validation FlowQueryIndexValidation
+	// Retirement says how far its removal is, when it is an old one.
+	Retirement FlowQueryIndexRetirement
+	// Statistics says how much the server knows about the data in it.
+	Statistics FlowQueryIndexStatistics
+	// Raw is what the server sent, for fields this type has no name for.
+	Raw map[string]any
 }
 
-// FlowQueryIndexStatus is the OSS query-index management contract.
+// FlowQueryIndexStatus is what [Client.FlowQueryIndexes] returns: the indexes
+// and the parts of the server that keep them.
 type FlowQueryIndexStatus struct {
-	ContractVersion    string
-	ObservedAtMS       uint64
+	// ContractVersion is the format of the answer,
+	// "ferric.flow.query.indexes/v1".
+	ContractVersion string
+	// ObservedAtMS is when the server looked, in milliseconds since 1970.
+	ObservedAtMS uint64
+	// StatisticsMaxAgeMS is the age at which a sample counts as too old, in
+	// milliseconds.
 	StatisticsMaxAgeMS uint64
-	Registry           FlowQueryIndexRegistry
-	Services           FlowQueryIndexServices
-	Indexes            []FlowQueryIndex
-	Raw                map[string]any
+	// Registry is the version of the list of indexes.
+	Registry FlowQueryIndexRegistry
+	// Services says whether the parts that keep the indexes work.
+	Services FlowQueryIndexServices
+	// Indexes are the indexes, or the one you named.
+	Indexes []FlowQueryIndex
+	// Raw is the whole answer of the server, for fields this type has no name
+	// for.
+	Raw map[string]any
 }
 
-// FlowQuery executes one ordinary bounded FQL1 FLOW.QUERY with named scalar
-// params and returns either a record page (where run_id appears under key "id")
-// or an exact count. Structured server diagnostics are returned as
-// *FlowQueryError (inspectable via errors.As). Use FlowQuery rather than the
-// legacy TelemetryFlowQuery wrapper, and use FlowExplain or FlowExplainAnalyze
-// for plan inspection.
+// FlowQuery finds Flows by what they are: their type, state, times and
+// attributes. Use it for dashboards and reports, and to find Flows whose ids
+// you do not know. It never claims anything.
+//
+// The query is written in FQL1, which looks like SQL and is smaller: FROM runs
+// or FROM events, conditions joined by AND, and what to return. Give what comes
+// from a user as a parameter, @name in the query and "name" in params, and it
+// can never change the query.
+//
+//	failed, err := client.FlowQuery(ctx, `
+//		FROM runs
+//		WHERE partition_key = @tenant AND type = 'order' AND state = 'failed'
+//		ORDER BY updated_at_ms DESC LIMIT 25
+//		RETURN RECORDS (run_id, attempts, updated_at_ms)`,
+//		map[string]any{"tenant": "tenant-a"})
+//	if err != nil {
+//		return err
+//	}
+//	for _, order := range failed.Records {
+//		fmt.Printf("%s failed after %v attempts\n", order["id"], order["attempts"])
+//	}
+//
+// Count instead of listing:
+//
+//	waiting, err := client.FlowQuery(ctx,
+//		"FROM runs WHERE partition_key = @tenant AND state = 'queued' RETURN COUNT",
+//		map[string]any{"tenant": "tenant-a"})
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(*waiting.Count, "waiting")
+//
+// A page or a count needs exactly one partition_key, a page also ORDER BY with
+// a direction and LIMIT 1 to 100. For the next page add CURSOR @cursor before
+// RETURN, with Page.Cursor as the parameter. A mistake in the query gives a
+// [FlowQueryError]. On FerricStore a Flow is found a moment after it was
+// written, on ferricstore2 at once.
+//
+// [Client.List] and [Client.Search] need no query text and cover the common
+// cases, [Client.Get] reads one Flow with its payload, and [ProjectFlowQuery]
+// writes the RETURN part for you. An EXPLAIN in front is refused: use
+// [Client.FlowExplain].
 func (c *Client) FlowQuery(ctx context.Context, query string, params map[string]any) (*FlowQueryResult, error) {
 	if hasFlowExplainPrefix(query) {
 		return nil, errors.New("FlowQuery does not accept EXPLAIN; use FlowExplain or FlowExplainAnalyze")
@@ -317,18 +566,40 @@ func (c *Client) FlowQuery(ctx context.Context, query string, params map[string]
 	return decodeFlowQueryResult(value)
 }
 
-// FlowExplain runs EXPLAIN on an FQL1 query with named scalar params without
-// executing it, returning the planner decision, estimates, bounds, and any
-// rejection Diagnostic. The input query must not already carry an EXPLAIN
-// prefix.
+// FlowExplain says how the server would answer a query, without running it. Use
+// it before you put a query into a page that many people open: a plan with
+// "residual_predicates" reads more Flows than it returns.
+//
+//	plan, err := client.FlowExplain(ctx, `
+//		FROM runs
+//		WHERE partition_key = @tenant AND type = 'order' AND attribute.region = 'eu'
+//		ORDER BY updated_at_ms DESC LIMIT 25 RETURN RECORDS`,
+//		map[string]any{"tenant": "tenant-a"})
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println("tested on each Flow:", plan.Plan["residual_predicates"])
+//
+// Write the query without EXPLAIN, and without CURSOR. A query with a mistake
+// gives a [FlowQueryError].
 func (c *Client) FlowExplain(ctx context.Context, query string, params map[string]any) (*FlowExplainResult, error) {
 	return c.flowExplain(ctx, "EXPLAIN ", query, params)
 }
 
-// FlowExplainAnalyze runs EXPLAIN ANALYZE on an FQL1 query with named scalar
-// params, executing an admitted bounded plan and returning actual usage
-// counters without returning records or count values. The input query must not
-// already carry an EXPLAIN prefix.
+// FlowExplainAnalyze runs a query and returns its plan with what it really
+// cost, without the records.
+//
+//	plan, err := client.FlowExplainAnalyze(ctx, `
+//		FROM runs WHERE partition_key = @tenant AND state = 'failed'
+//		ORDER BY updated_at_ms DESC LIMIT 25 RETURN RECORDS`,
+//		map[string]any{"tenant": "tenant-a"})
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Printf("read %d to return %d\n", plan.Actual.ScannedEntries, plan.Actual.ResultRecords)
+//
+// It costs as much as the query itself. Write the query without EXPLAIN, and
+// without CURSOR.
 func (c *Client) FlowExplainAnalyze(ctx context.Context, query string, params map[string]any) (*FlowExplainResult, error) {
 	return c.flowExplain(ctx, "EXPLAIN ANALYZE ", query, params)
 }
@@ -366,10 +637,21 @@ func (c *Client) executeFlowQuery(ctx context.Context, query string, params map[
 	return value, nil
 }
 
-// FlowQueryIndexes runs the admin FLOW.QUERY.INDEXES command to inspect the
-// bounded OSS query-index catalog (generations, build/validation progress,
-// retirement, statistics freshness, covering fields, and codec format),
-// optionally filtered to one logical index ID.
+// FlowQueryIndexes lists the indexes that answer queries, with their state, or
+// only the one you name. Operators use it after an upgrade, to see whether a
+// new index is ready.
+//
+//	status, err := client.FlowQueryIndexes(ctx)
+//	if err != nil {
+//		return err
+//	}
+//	for _, index := range status.Indexes {
+//		fmt.Printf("%s: %s, %d of %d parts ready\n",
+//			index.ID, index.State, index.Coverage.CompleteShards, index.Coverage.TotalShards)
+//	}
+//
+// Give one name at most. A name that does not exist gives an error. The indexes
+// come with the server; you cannot add your own.
 func (c *Client) FlowQueryIndexes(ctx context.Context, indexIDs ...string) (*FlowQueryIndexStatus, error) {
 	if len(indexIDs) > 1 {
 		return nil, errors.New("FLOW.QUERY.INDEXES accepts at most one index id")

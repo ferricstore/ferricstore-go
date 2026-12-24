@@ -12,50 +12,90 @@ const (
 	flowQueryMaxDynamicNameBytes = 64
 )
 
+// FlowProjectionShape says whether a query returns one record or a page of
+// them.
 type FlowProjectionShape string
 
+// What [ProjectFlowQuery] can return.
 const (
-	FlowProjectionRecord  FlowProjectionShape = "record"
+	// FlowProjectionRecord returns one Flow, for a query with run_id.
+	FlowProjectionRecord FlowProjectionShape = "record"
+	// FlowProjectionRecords returns a page, for a query with ORDER BY and
+	// LIMIT.
 	FlowProjectionRecords FlowProjectionShape = "records"
 )
 
-// FlowProjectionField is a validated, source-aware FQL1 return selector.
-// Use the FlowRun* and FlowEvent* constants or the dynamic field constructors.
+// FlowProjectionField is a field a query can return: one of the FlowRun or
+// FlowEvent constants, or one made with [FlowAttributeProjection],
+// [FlowStateMetaProjection] or [FlowEventFieldProjection].
 type FlowProjectionField interface {
 	flowProjection() (source string, selector string)
 }
 
+// FlowRunProjectionField is a field of a Flow that a query with FROM runs can
+// return.
 type FlowRunProjectionField string
 
+// Fields that a query with FROM runs can return.
 const (
-	FlowRunID              FlowRunProjectionField = "run_id"
-	FlowRunType            FlowRunProjectionField = "type"
-	FlowRunState           FlowRunProjectionField = "state"
-	FlowRunVersion         FlowRunProjectionField = "version"
-	FlowRunPriority        FlowRunProjectionField = "priority"
-	FlowRunPartitionKey    FlowRunProjectionField = "partition_key"
-	FlowRunCreatedAtMS     FlowRunProjectionField = "created_at_ms"
-	FlowRunUpdatedAtMS     FlowRunProjectionField = "updated_at_ms"
-	FlowRunNextRunAtMS     FlowRunProjectionField = "next_run_at_ms"
+	// FlowRunID is the id of the Flow. It comes back under the name "id".
+	FlowRunID FlowRunProjectionField = "run_id"
+	// FlowRunType is the type of the Flow, such as "order".
+	FlowRunType FlowRunProjectionField = "type"
+	// FlowRunState is the state of the Flow; "running" while a worker holds it.
+	FlowRunState FlowRunProjectionField = "state"
+	// FlowRunVersion goes up with each change of the Flow.
+	FlowRunVersion FlowRunProjectionField = "version"
+	// FlowRunPriority is the priority, 0 to 2.
+	FlowRunPriority FlowRunProjectionField = "priority"
+	// FlowRunPartitionKey is the partition of the Flow.
+	FlowRunPartitionKey FlowRunProjectionField = "partition_key"
+	// FlowRunCreatedAtMS is when the Flow was created, in milliseconds since
+	// 1970.
+	FlowRunCreatedAtMS FlowRunProjectionField = "created_at_ms"
+	// FlowRunUpdatedAtMS is when it last changed.
+	FlowRunUpdatedAtMS FlowRunProjectionField = "updated_at_ms"
+	// FlowRunNextRunAtMS is when it may be claimed.
+	FlowRunNextRunAtMS FlowRunProjectionField = "next_run_at_ms"
+	// FlowRunLeaseDeadlineMS is when the lease of the worker runs out, or 0.
 	FlowRunLeaseDeadlineMS FlowRunProjectionField = "lease_deadline_ms"
-	FlowRunAttempts        FlowRunProjectionField = "attempts"
-	FlowRunStateValue      FlowRunProjectionField = "run_state"
-	FlowRunMaxActiveMS     FlowRunProjectionField = "max_active_ms"
-	FlowRunParentID        FlowRunProjectionField = "parent_flow_id"
-	FlowRunRootID          FlowRunProjectionField = "root_flow_id"
-	FlowRunCorrelationID   FlowRunProjectionField = "correlation_id"
-	FlowRunAttributes      FlowRunProjectionField = "attributes"
-	FlowRunStateMeta       FlowRunProjectionField = "state_meta"
+	// FlowRunAttempts is how many times it was tried again.
+	FlowRunAttempts FlowRunProjectionField = "attempts"
+	// FlowRunStateValue is the state a held Flow was claimed from, such as
+	// "paid". It comes back under the name "run_state".
+	FlowRunStateValue FlowRunProjectionField = "run_state"
+	// FlowRunMaxActiveMS is how old the Flow may get before it fails, in
+	// milliseconds.
+	FlowRunMaxActiveMS FlowRunProjectionField = "max_active_ms"
+	// FlowRunParentID is the Flow that started this one as a child.
+	FlowRunParentID FlowRunProjectionField = "parent_flow_id"
+	// FlowRunRootID is the first Flow of the family.
+	FlowRunRootID FlowRunProjectionField = "root_flow_id"
+	// FlowRunCorrelationID is the id the Flow shares with your logs or another
+	// system.
+	FlowRunCorrelationID FlowRunProjectionField = "correlation_id"
+	// FlowRunAttributes are all attributes. For one of them use
+	// [FlowAttributeProjection].
+	FlowRunAttributes FlowRunProjectionField = "attributes"
+	// FlowRunStateMeta is all metadata of the states. For one entry use
+	// [FlowStateMetaProjection].
+	FlowRunStateMeta FlowRunProjectionField = "state_meta"
 )
 
 func (field FlowRunProjectionField) flowProjection() (string, string) {
 	return "runs", string(field)
 }
 
+// FlowEventProjectionField is a field of an event that a query with FROM events
+// can return.
 type FlowEventProjectionField string
 
+// Fields that a query with FROM events can return.
 const (
-	FlowEventID     FlowEventProjectionField = "event_id"
+	// FlowEventID is the id of the event, "<milliseconds>-<version>".
+	FlowEventID FlowEventProjectionField = "event_id"
+	// FlowEventFields are all fields of the event. For one of them use
+	// [FlowEventFieldProjection].
 	FlowEventFields FlowEventProjectionField = "fields"
 )
 
@@ -72,6 +112,16 @@ func (field flowDynamicProjectionField) flowProjection() (string, string) {
 	return field.source, field.selector
 }
 
+// FlowAttributeProjection returns the field for one attribute, by its name of 1
+// to 64 bytes. Any name works, also with dots or quotes in it.
+//
+//	customer, err := ferricstore.FlowAttributeProjection("customer.id")
+//	if err != nil {
+//		return err
+//	}
+//	query, err := ferricstore.ProjectFlowQuery(
+//		"FROM runs WHERE partition_key = @tenant ORDER BY updated_at_ms DESC LIMIT 10",
+//		ferricstore.FlowProjectionRecords, ferricstore.FlowRunID, customer)
 func FlowAttributeProjection(name string) (FlowProjectionField, error) {
 	quoted, err := quoteFlowProjectionName(name, false)
 	if err != nil {
@@ -80,6 +130,16 @@ func FlowAttributeProjection(name string) (FlowProjectionField, error) {
 	return flowDynamicProjectionField{source: "runs", selector: "attribute[" + quoted + "]"}, nil
 }
 
+// FlowStateMetaProjection returns the field for one entry of the metadata of a
+// state, such as why an order failed.
+//
+//	reason, err := ferricstore.FlowStateMetaProjection("failed", "reason")
+//	if err != nil {
+//		return err
+//	}
+//	query, err := ferricstore.ProjectFlowQuery(
+//		"FROM runs WHERE partition_key = @tenant AND state = 'failed' ORDER BY updated_at_ms DESC LIMIT 10",
+//		ferricstore.FlowProjectionRecords, ferricstore.FlowRunID, reason)
 func FlowStateMetaProjection(state, name string) (FlowProjectionField, error) {
 	quotedState, err := quoteFlowProjectionName(state, true)
 	if err != nil {
@@ -94,6 +154,16 @@ func FlowStateMetaProjection(state, name string) (FlowProjectionField, error) {
 	}, nil
 }
 
+// FlowEventFieldProjection returns the field for one part of an event, such as
+// "event", "state" or "worker". Use it with FROM events.
+//
+//	event, err := ferricstore.FlowEventFieldProjection("event")
+//	if err != nil {
+//		return err
+//	}
+//	query, err := ferricstore.ProjectFlowQuery(
+//		"FROM events WHERE run_id = @id ORDER BY event_id ASC LIMIT 100",
+//		ferricstore.FlowProjectionRecords, ferricstore.FlowEventID, event)
 func FlowEventFieldProjection(name string) (FlowProjectionField, error) {
 	quoted, err := quoteFlowProjectionName(name, false)
 	if err != nil {
@@ -102,8 +172,24 @@ func FlowEventFieldProjection(name string) (FlowProjectionField, error) {
 	return flowDynamicProjectionField{source: "events", selector: "fields[" + quoted + "]"}, nil
 }
 
-// ProjectFlowQuery adds one validated sparse return projection to an FQL1 query
-// that does not already contain a RETURN clause.
+// ProjectFlowQuery adds the RETURN part to a query, so that it returns only the
+// fields you need, 1 to 32 of them. Use it when names come from settings or
+// from a user: it puts them into the query safely. For a fixed query write
+// RETURN RECORDS (...) yourself.
+//
+//	query, err := ferricstore.ProjectFlowQuery(
+//		"FROM runs WHERE partition_key = @tenant AND state = 'failed' ORDER BY updated_at_ms DESC LIMIT 25",
+//		ferricstore.FlowProjectionRecords,
+//		ferricstore.FlowRunID, ferricstore.FlowRunAttempts,
+//	)
+//	if err != nil {
+//		return err
+//	}
+//	failed, err := client.FlowQuery(ctx, query, map[string]any{"tenant": "tenant-a"})
+//
+// query must start with FROM runs or FROM events and have no RETURN yet. A
+// field of the other kind, or the same field twice, gives an error. Nothing is
+// sent to the server.
 func ProjectFlowQuery(query string, shape FlowProjectionShape, fields ...FlowProjectionField) (string, error) {
 	if err := validateFlowQueryText(query); err != nil {
 		return "", err
