@@ -21,8 +21,8 @@ import (
 // It returns false when the value differs and when the key is missing. Both
 // values go through the codec, and the stored bytes must match exactly; with
 // [JSONCodec] a struct whose fields are in another order is a different value.
-// ex sets a time to live in seconds, and nil removes none and sets none. Needs
-// the FerricStore (Elixir) server.
+// ex sets a time to live in seconds; nil keeps the one the key has. Needs the
+// FerricStore (Elixir) server.
 func (c *Client) CAS(ctx context.Context, key string, expected, value any, ex *int64) (bool, error) {
 	if ex != nil {
 		if err := validateNativeTTLSecondsV080("CAS", *ex); err != nil {

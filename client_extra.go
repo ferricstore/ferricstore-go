@@ -155,7 +155,7 @@ func (c *Client) keyWrite(ctx context.Context, command string, keys ...string) (
 }
 
 // Rename gives a key another name and overwrites a key that has the new name. A
-// missing key is an error, "no such key". It works for plain string keys, and
+// missing key is an error, "no such key". It works for keys of every type, and
 // both names must share a hash slot. Needs the FerricStore (Elixir) server.
 //
 //	// Build the new list aside, then put it in place at once.
@@ -180,7 +180,7 @@ func (c *Client) RenameNX(ctx context.Context, key, newKey string) (bool, error)
 	return responseBool(value, err)
 }
 
-// Copy duplicates a plain string key. Without replace it returns false when the
+// Copy duplicates a key of any type. Without replace it returns false when the
 // destination exists; it also returns false when the source is missing. Both
 // names must share a hash slot. Needs the FerricStore (Elixir) server.
 //

@@ -82,7 +82,7 @@ func fetchOrComputeMiss(items []any) (FetchOrComputeResult, error) {
 // FetchOrComputeResult stores the value that [Client.FetchOrCompute] asked for
 // and hands it to every waiting caller. ownershipToken is the one from that
 // result; a wrong or old token is an error. ttlMS is how long to keep the
-// value, and 0 keeps it for good.
+// value, in milliseconds and above 0.
 //
 //	work, err := client.FetchOrCompute(ctx, "rates:eur", 60_000, "")
 //	if err != nil || work.Status == "hit" {

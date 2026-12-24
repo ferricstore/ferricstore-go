@@ -114,37 +114,69 @@ type FlowStatePolicy struct {
 	Retry *RetryPolicy
 }
 
-// RequestContext carries safe caller metadata for server-side policy checks.
+// RequestContext tells a server or gateway for whom a command runs, for its
+// rules and its audit log. It does not sign anybody in, and it gives no rights.
+// Pass it to [Client.CommandExecWithContext] or to the options that have such a
+// field.
 type RequestContext struct {
+	// Subject is who asked, such as "user:42".
 	Subject string
-	Tenant  string
-	Scopes  []string
+	// Tenant is the customer or team the request belongs to.
+	Tenant string
+	// Scopes are the rights the caller claims, such as "orders:write".
+	Scopes []string
 }
 
+// RateLimitResult is the answer of [Client.RateLimitAdd].
 type RateLimitResult struct {
-	Status    string
-	Count     int64
+	// Status is "allowed" or "denied"; [RateLimitResult.Allowed] is easier to
+	// read.
+	Status string
+	// Count is the number of events in the window now. Denied events are not in
+	// it.
+	Count int64
+	// Remaining is how many more events fit in the window.
 	Remaining int64
-	ResetMS   int64
+	// ResetMS is how long until the window has room again, in milliseconds.
+	ResetMS int64
 }
 
+// Allowed says whether the event may go ahead.
 func (r RateLimitResult) Allowed() bool {
 	return r.Status == "allowed"
 }
 
+// KeyInfo tells how one key is stored; see [Client.KeyInfo].
 type KeyInfo struct {
-	Type           string
-	ValueSize      int64
-	TTLMS          int64
+	// Type is "string", "hash", "list" and so on, or "none" for a missing key.
+	Type string
+	// ValueSize is the size of the stored value in bytes.
+	ValueSize int64
+	// TTLMS is the time to live in milliseconds: -1 for none, -2 for a missing
+	// key.
+	TTLMS int64
+	// HotCacheStatus is "hot" when the value is in memory, and "cold" when a
+	// read goes to disk.
 	HotCacheStatus string
+	// LastWriteShard is the number of the shard that stores the key.
 	LastWriteShard int64
-	Raw            map[string]any
+	// Raw is the reply as the server sent it.
+	Raw map[string]any
 }
 
+// FetchOrComputeResult is the answer of [Client.FetchOrCompute]: the value, or
+// the order to compute it.
 type FetchOrComputeResult struct {
-	Status         string
-	Value          any
-	Hint           string
+	// Status is "hit" when Value holds the cached value, and "compute" when
+	// this caller has to produce it.
+	Status string
+	// Value is the cached value for the status "hit".
+	Value any
+	// Hint is the text given to [Client.FetchOrCompute], for the status
+	// "compute".
+	Hint string
+	// OwnershipToken proves that this caller has to compute the value. Pass it
+	// to [Client.FetchOrComputeResult] or [Client.FetchOrComputeError].
 	OwnershipToken any
 }
 

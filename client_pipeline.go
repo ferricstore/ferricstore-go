@@ -22,7 +22,8 @@ import (
 // It is not atomic: other clients can run commands in between, and one failure
 // does not stop the rest. When commands fail, the error is a [PipelineError]
 // and the slice still holds every reply. Values are not encoded with the codec
-// and must be strings, bytes or numbers. An empty pipeline returns nil.
+// and must be strings, bytes or numbers. Administration commands such as PING
+// are not allowed in it. An empty pipeline returns nil.
 func (c *Client) Pipeline(ctx context.Context, commands [][]any) ([]any, error) {
 	if err := validatePipelineCommands(commands); err != nil {
 		return nil, err
