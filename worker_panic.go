@@ -5,14 +5,18 @@ import (
 	"fmt"
 )
 
-// HandlerPanicError reports a panic recovered at a queue or workflow handler
-// boundary. Workers apply ErrorPolicy to it exactly as they do to an error
-// returned by the handler.
+// HandlerPanicError is a panic of a handler, which the worker caught. The
+// [ErrorPolicy] treats it as any other error, so the Flow is tried again and
+// the worker goes on.
 type HandlerPanicError struct {
+	// Handler is the kind of handler: "queue" or "workflow".
 	Handler string
-	Value   any
+	// Value is what was passed to panic.
+	Value any
 }
 
+// Error describes the panic, as in "ferricstore queue handler panic: runtime
+// error: index out of range".
 func (e *HandlerPanicError) Error() string {
 	if e == nil {
 		return ""
@@ -20,6 +24,8 @@ func (e *HandlerPanicError) Error() string {
 	return fmt.Sprintf("ferricstore %s handler panic: %v", e.Handler, e.Value)
 }
 
+// Unwrap returns Value when it is an error, so that [errors.Is] finds it;
+// otherwise nil.
 func (e *HandlerPanicError) Unwrap() error {
 	if e == nil {
 		return nil

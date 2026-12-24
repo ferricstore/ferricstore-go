@@ -532,7 +532,9 @@ type ClaimDueOptions struct {
 	// ForkGroup and ForkArm claim one arm of a fork group (FerricStore
 	// 0.12.25+); set both, and no partition.
 	ForkGroup string
-	ForkArm   string
+	// ForkArm is the arm within ForkGroup, such as "prompt-b". Set both or
+	// neither.
+	ForkArm string
 	// PreferPartitions are the partitions to take Flows from first, best
 	// first; the others follow once those have none due (ferricstore2 0.2.12
 	// or newer). At most 16, each one the claim takes from.

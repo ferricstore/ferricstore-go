@@ -15,10 +15,11 @@ const (
 	durableStepLeaseMS     = int64(30_000)
 )
 
-// ErrDurableMutationUncertain marks a durable workflow mutation whose request
-// may have committed even though its response was not safely observed. The
-// caller must recover by reading or reclaiming the workflow; blindly issuing a
-// retry, failure, or second transition with the old claim is unsafe.
+// ErrDurableMutationUncertain means that the connection broke while a step was
+// being stored, so nobody knows whether it was. Do not try again with the same
+// claim. Read the Flow with [Client.Get], or leave it: when its lease has run
+// out, a worker claims it and [WorkflowContext.Step] finds the stored result if
+// there is one.
 var ErrDurableMutationUncertain = errors.New("ferricstore: durable workflow mutation outcome is uncertain")
 
 type durableMutationUncertainError struct {
@@ -48,17 +49,54 @@ type durableStepCommitValue struct {
 	encoded any
 }
 
-// Advance atomically moves a claimed workflow to toState and returns its
-// refreshed claim. Identity, partition, run state, lease, and fencing data are
-// taken from job; the server retains the current worker identity.
+// Advance moves a claimed Flow to toState and keeps holding it: the returned
+// claim replaces job. Use it to note how far a long piece of work got. In a
+// workflow handler use [WorkflowContext.Advance].
+//
+//	claimed, err := client.ClaimJobs(ctx, ferricstore.ClaimDueOptions{
+//		Type: "import", Worker: "importer-1", IncludeState: true, // Advance needs the state
+//	})
+//	if err != nil || len(claimed) == 0 {
+//		return err
+//	}
+//	job, err := client.Advance(ctx, claimed[0], "half_loaded")
+//	if err != nil {
+//		return err
+//	}
+//	// go on with job, no longer with claimed[0]
+//
+// job must have its RunState. The lease lasts 30 seconds from now on, also when
+// it was longer before; hold the Flow longer with [Client.ExtendLease]. The old
+// tokens are no longer valid.
 func (c *Client) Advance(ctx context.Context, job ClaimedItem, toState string) (ClaimedItem, error) {
 	return c.advanceClaim(ctx, job, toState, nil)
 }
 
-// Step durably executes run under the stable step name, stores its result in
-// the workflow, atomically advances to toState, and returns the refreshed claim
-// and result. A committed result is replayed without executing run again.
-// External operations should still use their own stable idempotency key.
+// Step runs something once and keeps its result in the Flow, for code that
+// claims Flows itself. In a workflow handler use [WorkflowContext.Step], which
+// explains the pattern.
+//
+// It holds job for 30 seconds, calls run, and stores the result under name
+// together with the move to toState. When job is already in toState and has a
+// result of that name, it returns that result without calling run.
+//
+//	claimed, err := client.ClaimJobs(ctx, ferricstore.ClaimDueOptions{
+//		Type: "order", State: "charge", Worker: "billing-1", IncludeState: true, // Step needs the state
+//	})
+//	if err != nil || len(claimed) == 0 {
+//		return err
+//	}
+//	job, receipt, err := client.Step(ctx, claimed[0], "charge:v1", func() (any, error) {
+//		return chargeCard(ctx, claimed[0].ID+":charge") // the provider's idempotency key
+//	}, "charged")
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Printf("%s charged as %s\n", job.ID, receipt)
+//
+// An error of run is returned as it is, and nothing is stored.
+// [ErrDurableMutationUncertain] means that nobody knows whether the result was
+// stored: do not use job again, claim the Flow anew.
 func (c *Client) Step(
 	ctx context.Context,
 	job ClaimedItem,

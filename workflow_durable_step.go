@@ -6,14 +6,9 @@ import (
 	"sync"
 )
 
-// AppliedOutcome reports that a WorkflowContext durable operation already
-// performed the workflow mutation. Returning it from a workflow handler tells
-// the worker not to apply a second transition, completion, retry, or failure.
-//
-// AppliedOutcome values are created by WorkflowContext.Advance and returned by
-// WorkflowStepResult.AppliedOutcome for a newly committed Step. The zero value
-// is invalid. When returned from a handler, the worker releases the refreshed
-// claim into its logical run state.
+// AppliedOutcome tells the worker that the Flow was moved already, by
+// [WorkflowContext.Advance] or [WorkflowContext.Step], so that it does not move
+// it again. Return it from the handler as it is; an empty one is refused.
 type AppliedOutcome struct {
 	claim   ClaimedItem
 	applied bool
@@ -21,15 +16,12 @@ type AppliedOutcome struct {
 
 func (AppliedOutcome) kind() string { return "applied" }
 
-// Claim returns the refreshed claim produced by the durable operation. If this
-// outcome is returned from a handler, the worker consumes that claim to release
-// the workflow, so callers must not use it after the handler returns.
+// Claim returns the new claim of the Flow after the move. Do not use it after
+// the handler has returned: the worker gives the Flow free then.
 func (o AppliedOutcome) Claim() ClaimedItem { return o.claim }
 
-// WorkflowStepResult contains the refreshed claim and codec-decoded durable
-// result returned by WorkflowContext.Step. A new commit has an applied outcome
-// that the handler should return; a replay has no applied outcome, allowing the
-// handler to continue with its intended next outcome.
+// WorkflowStepResult is what [WorkflowContext.Step] returns: the result of the
+// step, and whether it ran now or was read from an earlier run.
 type WorkflowStepResult struct {
 	claim   ClaimedItem
 	result  any
@@ -37,26 +29,38 @@ type WorkflowStepResult struct {
 	applied bool
 }
 
-// Claim returns the current validated or refreshed workflow claim.
+// Claim returns the claim of the Flow after the step.
 func (r WorkflowStepResult) Claim() ClaimedItem { return r.claim }
 
-// Result returns the stored, codec-decoded durable-step result.
+// Result returns what the step produced, now or in an earlier run, decoded by
+// the client's [Codec].
 func (r WorkflowStepResult) Result() any { return r.result }
 
-// Applied reports whether this invocation committed the step and state change.
-// It is false when an existing committed result was replayed.
+// Applied is true when the step ran now, and false when its stored result was
+// read.
 func (r WorkflowStepResult) Applied() bool { return r.applied }
 
-// AppliedOutcome returns the already-applied worker outcome for a new commit.
-// The second result is false for replay, when the handler must continue and
-// return its intended next outcome.
+// AppliedOutcome returns the outcome to return from the handler when the step
+// ran now. The second result is false when the stored result was read: then the
+// handler goes on and decides what comes next. [WorkflowStepResult.OutcomeOr]
+// does both in one line.
 func (r WorkflowStepResult) AppliedOutcome() (AppliedOutcome, bool) {
 	return r.outcome, r.applied
 }
 
-// OutcomeOr returns the already-applied outcome for a new commit, or replayed
-// when Step recovered an existing result. This makes the safe handler branch
-// explicit without risking a replayed step pinning the worker lease.
+// OutcomeOr returns what the handler should return: the move that the step
+// already made, or next when the step had run before.
+//
+//	charge := func(ctx context.Context, w ferricstore.WorkflowContext) (ferricstore.Outcome, error) {
+//		step, err := w.Step(ctx, "charge:v1", func() (any, error) {
+//			return chargeCard(ctx, w.ID()+":charge")
+//		}, "charged")
+//		if err != nil {
+//			return nil, err
+//		}
+//		return step.OutcomeOr(ferricstore.TransitionTo("ship", step.Result())), nil
+//	}
+//	workflow.State("charge", charge).State("charged", charge)
 func (r WorkflowStepResult) OutcomeOr(replayed Outcome) Outcome {
 	if r.applied {
 		return r.outcome
@@ -64,9 +68,22 @@ func (r WorkflowStepResult) OutcomeOr(replayed Outcome) Outcome {
 	return replayed
 }
 
-// Advance atomically moves the currently claimed workflow to toState, adopts
-// the refreshed claim for subsequent context operations, and returns an
-// outcome that can be returned directly from the workflow handler.
+// Advance moves the Flow to toState while the handler still holds it, so that a
+// long handler can note how far it got. Return the result as the outcome, or go
+// on and advance again.
+//
+//	workflow.State("import", func(ctx context.Context, w ferricstore.WorkflowContext) (ferricstore.Outcome, error) {
+//		// load the first half here
+//		if _, err := w.Advance(ctx, "half_loaded"); err != nil {
+//			return nil, err
+//		}
+//		// load the second half here
+//		return w.Advance(ctx, "loaded")
+//	})
+//
+// If the process dies, the next worker starts in the state that was reached, so
+// that state needs a handler too. After each call the lease lasts 30 seconds,
+// also when the LeaseMS of the worker is longer.
 func (c *WorkflowContext) Advance(ctx context.Context, toState string) (AppliedOutcome, error) {
 	if c == nil {
 		return AppliedOutcome{}, errors.New("workflow context is required")
@@ -84,11 +101,33 @@ func (c *WorkflowContext) Advance(ctx context.Context, toState string) (AppliedO
 	return newAppliedOutcome(refreshed), nil
 }
 
-// Step validates the current lease and fencing token, durably executes run
-// under name, atomically stores its result and advances to toState, adopts the
-// refreshed claim, and returns a result that distinguishes a new application
-// from replay. Replayed committed steps return their stored result without
-// executing run again so the handler can continue to its intended outcome.
+// Step runs something once and keeps its result in the Flow, for work that must
+// not be done again when a later part fails: charging a card, asking a language
+// model. name is its stable name in the Flow: change it when run does something
+// else. run does the work. The result and the move to toState are stored
+// together.
+//
+// Register the same handler for both states. The first time, in "charge", it
+// charges and moves the Flow to "charged". The next claim runs the handler
+// again in "charged", where Step returns the stored receipt without charging:
+//
+//	charge := func(ctx context.Context, w ferricstore.WorkflowContext) (ferricstore.Outcome, error) {
+//		step, err := w.Step(ctx, "charge:v1", func() (any, error) {
+//			return chargeCard(ctx, w.ID()+":charge") // the provider's idempotency key
+//		}, "charged")
+//		if err != nil {
+//			return nil, err
+//		}
+//		return step.OutcomeOr(ferricstore.TransitionTo("ship", step.Result())), nil
+//	}
+//	workflow.State("charge", charge).State("charged", charge)
+//
+// The step holds the Flow for 30 seconds from its start, also when the LeaseMS
+// of the worker is longer, so run must be done within that time. A process that
+// dies after run and before the result is stored runs it again, so other
+// systems still need an idempotency key. An error of run is returned as it is.
+// [ErrDurableMutationUncertain] means that nobody knows whether the result was
+// stored: return it, and the worker leaves the Flow to a later claim.
 func (c *WorkflowContext) Step(
 	ctx context.Context,
 	name string,

@@ -98,6 +98,15 @@ func (c *Client) Watch(ctx context.Context, keys ...string) error {
 
 // Unwatch ends the session that [Client.Watch] began, without a transaction.
 // Call it when the check says there is nothing to do.
+//
+//	if err := client.Watch(ctx, "stock:7"); err != nil {
+//		return err
+//	}
+//	left, err := client.KV().Get(ctx, "stock:7")
+//	if err != nil || left == nil {
+//		_ = client.Unwatch(ctx) // nothing to sell
+//		return err
+//	}
 func (c *Client) Unwatch(ctx context.Context) error {
 	if err := c.legacyGate.lock(ctx); err != nil {
 		return err
@@ -127,6 +136,17 @@ func (c *Client) Unwatch(ctx context.Context) error {
 // command of this client is queued and answers "QUEUED", until [Client.Exec]
 // runs them. Prefer [Client.Transaction], which keeps the queue in a value of
 // its own, so that other goroutines cannot add to it by accident.
+//
+//	if err := client.Multi(ctx); err != nil {
+//		return err
+//	}
+//	if _, err := client.Command(ctx, "SET", "{order:1001}:status", "paid"); err != nil {
+//		return err
+//	}
+//	if _, err := client.Command(ctx, "DEL", "{order:1001}:basket"); err != nil {
+//		return err
+//	}
+//	replies, err := client.Exec(ctx) // both or none; {} puts the keys in one slot
 func (c *Client) Multi(ctx context.Context) error {
 	if err := c.legacyGate.lock(ctx); err != nil {
 		return err
@@ -161,6 +181,18 @@ func (c *Client) Multi(ctx context.Context) error {
 
 // Exec runs what was queued after [Client.Multi] and returns the replies in
 // order, or a nil slice when a watched key changed.
+//
+//	if err := client.Multi(ctx); err != nil {
+//		return err
+//	}
+//	if _, err := client.Command(ctx, "INCR", "visits"); err != nil {
+//		return err
+//	}
+//	replies, err := client.Exec(ctx)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println("visits:", replies[0])
 func (c *Client) Exec(ctx context.Context) ([]any, error) {
 	if err := c.legacyGate.lock(ctx); err != nil {
 		return nil, err
@@ -189,6 +221,13 @@ func (c *Client) Exec(ctx context.Context) ([]any, error) {
 }
 
 // Discard drops what was queued after [Client.Multi], and ends the session.
+//
+//	if err := client.Multi(ctx); err != nil {
+//		return err
+//	}
+//	if _, err := client.Command(ctx, "SET", "{order:1001}:status", "paid"); err != nil {
+//		return errors.Join(err, client.Discard(ctx))
+//	}
 func (c *Client) Discard(ctx context.Context) error {
 	if err := c.legacyGate.lock(ctx); err != nil {
 		return err

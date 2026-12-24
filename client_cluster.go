@@ -136,6 +136,12 @@ func (c *Client) ClusterJoin(ctx context.Context, node string, replace bool) (bo
 // ClusterLeave takes the asked node out of its cluster, for good. Connect to
 // the node that should leave, and check first that the remaining nodes still
 // form a majority. Needs the FerricStore (Elixir) server and an administrator.
+//
+//	left, err := client.ClusterLeave(ctx)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println("out of the cluster:", left)
 func (c *Client) ClusterLeave(ctx context.Context) (bool, error) {
 	value, err := c.typedReply(ctx, "CLUSTER.LEAVE")
 	return responseOK(value, err)

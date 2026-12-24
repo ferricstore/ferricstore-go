@@ -8,14 +8,15 @@ import (
 	"strings"
 )
 
-// ErrTypedReplyInTransaction reports a typed call that cannot produce its
-// declared result while a legacy MULTI session is queueing. Use Client.Command
-// or Transaction.Command when commands must be queued explicitly.
+// ErrTypedReplyInTransaction is returned by a method with a typed result, such
+// as [KeyValueStore.Incr], between [Client.Multi] and [Client.Exec]: there is
+// no result before Exec. Queue commands with [Client.Command], or use a
+// [Transaction].
 var ErrTypedReplyInTransaction = errors.New("ferricstore: typed reply is unavailable during MULTI; use Client.Command or Transaction.Command")
 
-// ErrTypedReplyBuffered reports a typed call whose reply cannot exist until a
-// later BufferedExecutor.Flush. Use Client.Command when intentionally queueing
-// a reply-producing command and inspect the corresponding Flush result.
+// ErrTypedReplyBuffered is returned by a method with a typed result on a client
+// that only collects commands: there is no result before
+// [BufferedExecutor.Flush]. Use [Client.Command] and read the results of Flush.
 var ErrTypedReplyBuffered = errors.New("ferricstore: typed reply is unavailable while buffering; use Client.Command and inspect BufferedExecutor.Flush results")
 
 type typedDirectCommand func() (any, error)

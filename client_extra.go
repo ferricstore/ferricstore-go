@@ -374,6 +374,9 @@ func (c *Client) ConfigSet(ctx context.Context, parameter, value string) error {
 // ConfigResetStat sets the counters of the server to 0 and empties the slow
 // log, to measure from now on. Needs the FerricStore (Elixir) server and an
 // administrator.
+//
+//	// before a load test
+//	err := client.ConfigResetStat(ctx)
 func (c *Client) ConfigResetStat(ctx context.Context) error {
 	return c.typedStatus(ctx, "CONFIG", "RESETSTAT")
 }
@@ -381,6 +384,11 @@ func (c *Client) ConfigResetStat(ctx context.Context) error {
 // ConfigRewrite saves changes made with [Client.ConfigSet], so that they
 // survive a restart. Needs the FerricStore (Elixir) server and an
 // administrator.
+//
+//	if err := client.ConfigSet(ctx, "slowlog-log-slower-than", "20000"); err != nil {
+//		return err
+//	}
+//	err := client.ConfigRewrite(ctx)
 func (c *Client) ConfigRewrite(ctx context.Context) error {
 	return c.typedStatus(ctx, "CONFIG", "REWRITE")
 }
@@ -490,6 +498,11 @@ func (c *Client) ACLList(ctx context.Context) ([]string, error) {
 
 // ACLSave writes the users to the server's ACL file, from which they come back
 // after a restart. Needs an administrator.
+//
+//	if err := client.ACLSetUser(ctx, "reports", "on", ">"+password, "+@read", "~report:*"); err != nil {
+//		return err
+//	}
+//	err := client.ACLSave(ctx)
 func (c *Client) ACLSave(ctx context.Context) error {
 	return c.typedStatus(ctx, "ACL", "SAVE")
 }
@@ -514,6 +527,9 @@ func (c *Client) ACLWhoAmI(ctx context.Context) (string, error) {
 // save and load: on FerricStore a default user without one cannot sign in after
 // a load, and that locks out every client without a password. Needs an
 // administrator.
+//
+//	// someone changed the ACL file by hand
+//	err := client.ACLLoad(ctx)
 func (c *Client) ACLLoad(ctx context.Context) error {
 	return c.typedStatus(ctx, "ACL", "LOAD")
 }

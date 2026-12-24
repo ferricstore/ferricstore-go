@@ -11,12 +11,18 @@ import (
 // notices give.
 const defaultDrainTimeout = 25 * time.Second
 
-// DrainOptions says how a worker hands its Flows back.
+// DrainOptions says how long a draining worker waits for its handlers. See
+// [QueueWorkerHandle.Drain].
+//
+//	// Kubernetes kills the pod 30 seconds after SIGTERM
+//	options := ferricstore.DrainOptions{Timeout: 20 * time.Second, Reason: "deploy"}
 type DrainOptions struct {
-	// Timeout is how long running handlers may take to finish; zero means 25 seconds.
+	// Timeout is how long running handlers may take to finish; 0 means 25
+	// seconds. Keep it shorter than what your platform allows before it kills
+	// the process.
 	Timeout time.Duration
-	// Reason is kept in the history of each Flow handed back, at most 64
-	// bytes; empty means "drain".
+	// Reason is kept in the history of each Flow that is handed back, at most
+	// 64 bytes; empty means "drain".
 	Reason string
 }
 

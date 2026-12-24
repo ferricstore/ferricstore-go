@@ -42,6 +42,11 @@ func (c *Client) SlowLogLen(ctx context.Context) (int64, error) {
 
 // SlowLogReset empties the slow log, so that the next look shows only new
 // entries. Needs the FerricStore (Elixir) server.
+//
+//	if err := client.SlowLogReset(ctx); err != nil {
+//		return err
+//	}
+//	// run the slow page again, then look at client.SlowLogGet
 func (c *Client) SlowLogReset(ctx context.Context) error {
 	return c.typedStatus(ctx, "SLOWLOG", "RESET")
 }
@@ -120,6 +125,12 @@ func (c *Client) ObjectRefCount(ctx context.Context, key string) (int64, error) 
 
 // ObjectHelp returns the help text of the OBJECT command. Needs the FerricStore
 // (Elixir) server.
+//
+//	help, err := client.ObjectHelp(ctx)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(help)
 func (c *Client) ObjectHelp(ctx context.Context) (any, error) {
 	return c.typedReply(ctx, "OBJECT", "HELP")
 }
@@ -308,11 +319,15 @@ func (c *Client) PubSubNumPat(ctx context.Context) (int64, error) {
 
 // Save does nothing on FerricStore, which stores every write before it answers.
 // It exists for programs ported from Redis.
+//
+//	err := client.Save(ctx) // nothing to wait for
 func (c *Client) Save(ctx context.Context) error {
 	return c.typedStatus(ctx, "SAVE")
 }
 
 // BgSave does nothing on FerricStore, for the reason given at [Client.Save].
+//
+//	err := client.BgSave(ctx) // nothing starts
 func (c *Client) BgSave(ctx context.Context) error {
 	return c.typedExpectedStatus(ctx, "Background saving started", "BGSAVE")
 }
