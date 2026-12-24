@@ -140,8 +140,9 @@ type ChildSpec struct {
 	Type string
 	// Payload is the input of the child, encoded by the client's [Codec].
 	Payload any
-	// PartitionKey is the group of the child; empty means the partition of the
-	// parent.
+	// PartitionKey is the partition of the child; empty means that of the
+	// parent. Another one is usually refused with "CROSSSLOT", because the
+	// server keeps a family in one place.
 	PartitionKey string
 	// Values are named values for the child, beside its payload.
 	Values map[string]any

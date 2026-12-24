@@ -710,8 +710,8 @@ type SignalOptions struct {
 	// IdempotencyKey is the id of the event itself. A second signal with the
 	// same key changes nothing; with other content it is refused.
 	IdempotencyKey string
-	// IfStates accepts the signal only while the Flow is in one of these
-	// states. Empty accepts every state.
+	// IfStates makes a signal with TransitionTo move the Flow only while it is
+	// in one of these states. A signal that moves nothing is not checked.
 	IfStates []string
 	// TransitionTo moves the Flow to this state; it needs IfStates. Empty
 	// leaves the Flow where it is.
@@ -735,7 +735,8 @@ type SignalOptions struct {
 //		Override:     ferricstore.Bool(true), // replace the old address
 //	})
 type ValuePutOptions struct {
-	// PartitionKey is the partition of the Flows that use the value.
+	// PartitionKey is the partition of the Flows that use the value. Flows of
+	// another partition that refer to it are refused with "CROSSSLOT".
 	PartitionKey string
 	// OwnerFlowID is the Flow the value belongs to. It goes together with Name.
 	OwnerFlowID string
@@ -867,8 +868,8 @@ type SpawnChildrenOptions struct {
 	// Children are the Flows to start: 1 to 1,000 on FerricStore, 1 to 100,000
 	// on ferricstore2.
 	Children []ChildSpec
-	// PartitionKey is the partition of the parent. It is needed; children
-	// without their own go there too.
+	// PartitionKey is the partition of the parent. It is needed; the children
+	// go there too.
 	PartitionKey string
 	// LeaseToken is the token of the claim, when a worker holds the parent.
 	LeaseToken string
