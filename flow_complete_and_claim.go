@@ -7,15 +7,20 @@ import (
 	"strings"
 )
 
-// ErrFlowCompleteAndClaimUnsupported is returned by CompleteAndClaim with
-// NoFallback when the request cannot be sent as one FLOW.COMPLETE_AND_CLAIM:
-// the server does not advertise flow_complete_and_claim_v1 or cannot prefer
-// the partitions the claim prefers, the client is not
-// a single-node native client (NewClient or a ferric:// URL), or the options
-// need the full FLOW.COMPLETE_MANY or FLOW.CLAIM_DUE forms.
+// ErrFlowCompleteAndClaimUnsupported is returned by [Client.CompleteAndClaim]
+// with NoFallback when both parts cannot go in one request: the server is not
+// ferricstore2 0.2.2 or newer, the client is not a single-node native client
+// ([NewClient] or a ferric:// URL), or the options need more than the compact
+// form carries.
 var ErrFlowCompleteAndClaimUnsupported = errors.New("ferricstore FLOW.COMPLETE_AND_CLAIM is unavailable")
 
-// CompleteAndClaimOptions completes claimed jobs and claims the next batch.
+// CompleteAndClaimOptions finishes claimed jobs and claims the next ones.
+//
+//	next := ferricstore.ClaimDueOptions{Type: "email", Worker: "mailer-1", Limit: 50}
+//	result, err := client.CompleteAndClaim(ctx, ferricstore.CompleteAndClaimOptions{
+//		Complete: ferricstore.CompleteManyOptions{Items: jobs},
+//		Claim:    next,
+//	})
 type CompleteAndClaimOptions struct {
 	// Complete lists the jobs to complete. With no items the call only claims.
 	Complete CompleteManyOptions
@@ -40,17 +45,22 @@ type CompleteAndClaimResult struct {
 	ClaimErr error
 }
 
-// CompleteItemsError names the completions a server rejected.
+// CompleteItemsError names the jobs that the server refused to complete, while
+// it completed the others.
 type CompleteItemsError struct {
+	// Failures are the refused jobs, in the order they were sent.
 	Failures []CompleteItemFailure
 }
 
-// CompleteItemFailure is one rejected completion.
+// CompleteItemFailure is one job that the server refused to complete.
 type CompleteItemFailure struct {
-	Item    ClaimedItem
+	// Item is the job as it was sent.
+	Item ClaimedItem
+	// Message is the answer of the server, such as "ERR stale flow lease".
 	Message string
 }
 
+// Error lists the refused jobs with the reason of each.
 func (e *CompleteItemsError) Error() string {
 	if e == nil || len(e.Failures) == 0 {
 		return "ferricstore completions were rejected"
@@ -62,15 +72,35 @@ func (e *CompleteItemsError) Error() string {
 	return fmt.Sprintf("ferricstore rejected %d completions (%s)", len(e.Failures), strings.Join(messages, "; "))
 }
 
-// CompleteAndClaim completes opt.Complete's jobs and claims the next batch in
-// one FLOW.COMPLETE_AND_CLAIM round trip when the server advertises
-// flow_complete_and_claim_v1 (ferricstore2 0.2.2 or newer) and both sides fit
-// its compact form. Otherwise it runs CompleteMany, then ClaimJobs; that
-// choice is made before anything is sent, so a request the server may have
-// run is never sent again.
+// CompleteAndClaim completes the jobs of the last claim and claims the next
+// batch in one round trip. Use it in a loop of your own that goes through many
+// short jobs.
 //
-// The error joins CompleteErr and ClaimErr. Use Claimed even when the error
-// is not nil: those jobs are leased to the worker.
+//	next := ferricstore.ClaimDueOptions{Type: "email", Worker: "mailer-1", Limit: 50}
+//	jobs, err := client.ClaimJobs(ctx, next)
+//	for err == nil && len(jobs) > 0 {
+//		// Do the jobs here, then finish them and get the next ones.
+//		var result ferricstore.CompleteAndClaimResult
+//		result, err = client.CompleteAndClaim(ctx, ferricstore.CompleteAndClaimOptions{
+//			Complete: ferricstore.CompleteManyOptions{Items: jobs},
+//			Claim:    next,
+//		})
+//		jobs = result.Claimed
+//		var refused *ferricstore.CompleteItemsError
+//		if errors.As(err, &refused) {
+//			err = nil // those leases ran out; other workers have the jobs
+//		}
+//	}
+//	return err
+//
+// The error joins CompleteErr and ClaimErr. Use Claimed even when the error is
+// not nil: those jobs are held by this worker.
+//
+// One request needs ferricstore2 0.2.2 or newer, and options that fit the
+// compact form: no result, payload or values on the completion, and no payloads
+// or several states on the claim. Otherwise the call runs [Client.CompleteMany]
+// and then [Client.ClaimJobs]. That choice is made before anything is sent, so
+// a request that the server may have run is never sent again.
 func (c *Client) CompleteAndClaim(ctx context.Context, opt CompleteAndClaimOptions) (CompleteAndClaimResult, error) {
 	opt.Claim.JobOnly = true
 	if len(opt.Complete.Items) > 0 {

@@ -6,51 +6,83 @@ import (
 	"slices"
 )
 
-// ChildResultsOptions selects the parent's partition and child group.
+// ChildResultsOptions says which group of children [Client.ChildResults] reads.
+//
+//	parcels, err := client.ChildResults(ctx, "order-1042", ferricstore.ChildResultsOptions{
+//		PartitionKey: "tenant-a",
+//		GroupID:      "parcels",
+//	})
 type ChildResultsOptions struct {
+	// PartitionKey is the partition of the parent.
 	PartitionKey string
-	// GroupID defaults to "default".
+	// GroupID is the name the group was started with; empty means "default".
 	GroupID string
-	// MaxBytes bounds each returned result or error value.
+	// MaxBytes leaves out a result or error that is larger than this; a map
+	// with its "ref" and "value_size" takes its place. nil means 65,536.
 	MaxBytes *int64
 }
 
-// ChildResult is one child of a group: its status and, once terminal, its
-// decoded result or error.
+// ChildResult is one child of a group: its status and, once it has ended, its
+// result or error.
 type ChildResult struct {
-	ID           string
+	// ID is the name of the child.
+	ID string
+	// PartitionKey is the partition of the child, for [Client.Get].
 	PartitionKey string
 	// Status is "running", "completed", "failed", or "cancelled".
 	Status string
+	// Result is what the child completed with, decoded by the client's [Codec].
 	Result any
-	Error  any
+	// Error is why the child failed or was cancelled, decoded by the client's
+	// [Codec].
+	Error any
 }
 
-// ChildGroupSummary counts a group's children by outcome.
+// ChildGroupSummary counts the children of a group by how they ended. Those
+// that are in no count still run.
 type ChildGroupSummary struct {
-	Total     int64
+	// Total is the number of children in the group.
+	Total int64
+	// Completed is how many children have completed.
 	Completed int64
-	Failed    int64
+	// Failed is how many children have failed.
+	Failed int64
+	// Cancelled is how many children were cancelled.
 	Cancelled int64
 }
 
-// ChildGroupResults is a parent's child group, with children ordered by id.
+// ChildGroupResults is a group of children with what each brought back, ordered
+// by the ids of the children.
 type ChildGroupResults struct {
+	// GroupID is the name the group was started with.
 	GroupID string
 	// Wait is "all", "any", or "none".
 	Wait string
 	// Resolved is "success" or "failure" once the group resolved, and empty
 	// while it waits.
 	Resolved string
-	Summary  ChildGroupSummary
+	// Summary counts the children by how they ended.
+	Summary ChildGroupSummary
+	// Children are the children in the order of their ids.
 	Children []ChildResult
 }
 
 var childResultStatuses = []string{"running", "completed", "failed", "cancelled"}
 
-// ChildResults reads one child group from the parent record, then every
-// child's stored result or error in one FLOW.VALUE.MGET. It returns nil when
-// the parent or the group does not exist.
+// ChildResults reads what the children of a Flow brought back, in two requests
+// however many there are. It returns nil and no error when the parent or the
+// group does not exist. In a workflow handler, [WorkflowContext.ChildResults]
+// knows the parent by itself.
+//
+//	parcels, err := client.ChildResults(ctx, "order-1042", ferricstore.ChildResultsOptions{
+//		PartitionKey: "tenant-a", GroupID: "parcels",
+//	})
+//	if err != nil || parcels == nil {
+//		return err
+//	}
+//	for _, child := range parcels.Children {
+//		fmt.Println(child.ID, child.Status, child.Result)
+//	}
 func (c *Client) ChildResults(ctx context.Context, parentID string, opt ChildResultsOptions) (*ChildGroupResults, error) {
 	if err := validateFlowGet(parentID, nil); err != nil {
 		return nil, err

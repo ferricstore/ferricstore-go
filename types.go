@@ -1,11 +1,36 @@
 package ferricstore
 
+// FlowRecord is one Flow as the server stores it: what it is, where it stands
+// and who holds it. [Client.Get], [Client.ClaimDue] and the queries of
+// [Client.List] return it, and handlers of a [QueueWorker] receive it.
+//
+// Which fields are filled depends on the read. A claim brings the payload;
+// [Client.Get] brings only its reference. Fields without a Go name, such as the
+// number of attempts, are in Raw.
+//
+//	record, err := client.Get(ctx, "order-1042", "", nil)
+//	if err != nil {
+//		return err
+//	}
+//	if record == nil {
+//		return errors.New("there is no such order")
+//	}
+//	fmt.Println(record.State, record.Raw["attempts"])
 type FlowRecord struct {
-	ID           string
-	Type         string
-	State        string
+	// ID is the name the Flow was created with, such as "order-1042".
+	ID string
+	// Type is the kind of work; workers claim by it.
+	Type string
+	// State is where the Flow is now: "running" while a worker holds it, and
+	// "completed", "failed" or "cancelled" once it has ended.
+	State string
+	// PartitionKey is the group the Flow belongs to. One that starts with
+	// "__flow_auto__:" was chosen from the id, because the Flow was created
+	// without a partition. Pass it back with every change.
 	PartitionKey string
-	Payload      any
+	// Payload is the input of the work, decoded by the client's [Codec]. It is
+	// nil when the read did not ask for it.
+	Payload any
 	// PayloadRef names where the payload is, for ValueMGet. Reads report it
 	// beside a payload too large to return inline.
 	PayloadRef string
@@ -16,86 +41,207 @@ type FlowRecord struct {
 	// instead. Claims and StartAndClaim fill such payloads themselves unless
 	// the caller set PayloadMaxBytes.
 	PayloadOmitted bool
-	Error          any
-	FailureReason  string
-	MaxActiveMS    int64
-	LeaseToken     string
-	FencingToken   int64
-	Version        int64
+	// Error is what the last failed attempt stored, decoded by the client's
+	// [Codec]. The errors of this package's workers arrive as a map with
+	// "message" and "type".
+	Error any
+	// FailureReason is the "reason" of a stored error that has one, such as
+	// "max_active_ms" when the server ended the Flow for its age.
+	FailureReason string
+	// MaxActiveMS is how long after its creation the server gives up on the
+	// Flow, in milliseconds. 0 means the Flow has no such limit of its own.
+	MaxActiveMS int64
+	// LeaseToken names the claim that holds the Flow. Give it back to complete,
+	// retry, move or release the Flow. It is empty when nobody holds it.
+	LeaseToken string
+	// FencingToken goes up with every claim. Give it back together with
+	// LeaseToken; pass it to other systems you write to, so that they can
+	// refuse a worker that is behind.
+	FencingToken int64
+	// Version goes up by one with every change of the Flow.
+	Version int64
 	// Releases counts how often the Flow was handed back with no attempt spent.
-	Releases         int64
-	ParentFlowID     string
-	RootFlowID       string
-	CorrelationID    string
-	RunState         string
-	Attributes       map[string]any
-	StateMeta        map[string]any
+	Releases int64
+	// ParentFlowID is the Flow that spawned this one, or that was named as its
+	// parent at creation.
+	ParentFlowID string
+	// RootFlowID is the Flow at the top of the family; a Flow without a parent
+	// is its own root.
+	RootFlowID string
+	// CorrelationID is your own id for the request or trace the Flow belongs
+	// to.
+	CorrelationID string
+	// RunState is the state the Flow was claimed from, while State says
+	// "running".
+	RunState string
+	// Attributes are the facts to search by, such as a region. Texts in it are
+	// []byte.
+	Attributes map[string]any
+	// StateMeta holds the facts written for each state, keyed by the name of
+	// the state. Texts in it are []byte.
+	StateMeta map[string]any
+	// IndexedStateMeta is the state fact that the policy of the type makes
+	// searchable, when the read reports it.
 	IndexedStateMeta string
-	Values           map[string]any
-	ValueRefs        map[string]any
-	ValueSizes       map[string]any
-	ValueOmitted     map[string]any
-	ValueMissing     map[string]any
-	Raw              map[string]any
+	// Values are the named values this read asked for, decoded by the client's
+	// [Codec].
+	Values map[string]any
+	// ValueRefs says where every named value is stored: for each name a map
+	// with its "ref", "version" and "digest". Pass the ref to
+	// [Client.ValueMGet].
+	ValueRefs map[string]any
+	// ValueSizes are the sizes in bytes of the named values the read asked for.
+	ValueSizes map[string]any
+	// ValueOmitted names the values that were too large to come with the
+	// record; read them with [Client.ValueMGet].
+	ValueOmitted map[string]any
+	// ValueMissing names the values the read asked for and the Flow does not
+	// have.
+	ValueMissing map[string]any
+	// Raw is the whole record as the server sent it, with "attempts",
+	// "lease_owner", "result_ref", "next_run_at_ms" and all other fields. Texts
+	// in it are []byte.
+	Raw map[string]any
 }
 
+// CreateItem is one Flow of a [Client.CreateMany] batch. Its fields win over
+// the shared ones of [CreateManyOptions].
 type CreateItem struct {
-	ID           string
-	Payload      any
+	// ID is the name of the Flow. A name taken from the work, such as
+	// "invoice-7", makes a second create refuse instead of doing the work
+	// twice.
+	ID string
+	// Payload is the input of this Flow, encoded by the client's [Codec].
+	Payload any
+	// PartitionKey is the group of this Flow. Set it in all items or in none,
+	// and only when the batch itself names no partition.
 	PartitionKey string
-	Values       map[string]any
-	ValueRefs    map[string]string
-	Attributes   map[string]any
-	StateMeta    map[string]any
-	MaxActiveMS  any
+	// Values are named values for this Flow, beside the payload.
+	Values map[string]any
+	// ValueRefs are named values that are already stored, as name and
+	// reference.
+	ValueRefs map[string]string
+	// Attributes are facts to search this Flow by, such as "region".
+	Attributes map[string]any
+	// StateMeta holds facts about the first state of this Flow.
+	StateMeta map[string]any
+	// MaxActiveMS ends this Flow as failed when it is older than this, in
+	// milliseconds, or never with [FlowMaxActiveInfinity].
+	MaxActiveMS any
 }
 
+// ChildSpec is one child Flow for [Client.SpawnChildren] or
+// [WorkflowContext.WaitForChildren].
 type ChildSpec struct {
-	ID           string
-	Type         string
-	Payload      any
+	// ID is the name of the child, such as "order-1042:invoice".
+	ID string
+	// Type is the kind of work of the child, which its own workers claim by.
+	Type string
+	// Payload is the input of the child, encoded by the client's [Codec].
+	Payload any
+	// PartitionKey is the group of the child; empty means the partition of the
+	// parent.
 	PartitionKey string
-	Values       map[string]any
-	ValueRefs    map[string]string
-	Attributes   map[string]any
-	StateMeta    map[string]any
-	MaxActiveMS  any
+	// Values are named values for the child, beside its payload.
+	Values map[string]any
+	// ValueRefs are named values that are already stored, so that many children
+	// can share a large one.
+	ValueRefs map[string]string
+	// Attributes are facts to search the child by, such as "region".
+	Attributes map[string]any
+	// StateMeta holds facts about the first state of the child.
+	StateMeta map[string]any
+	// MaxActiveMS ends the child as failed when it is older than this, in
+	// milliseconds, or never with [FlowMaxActiveInfinity].
+	MaxActiveMS any
 }
 
+// ClaimedItem is a claimed Flow in its short form: its id and the two tokens
+// that prove the claim. [Client.ClaimJobs] returns it, and
+// [Client.CompleteMany] and its siblings take it.
 type ClaimedItem struct {
-	ID           string
-	LeaseToken   string
+	// ID is the name of the claimed Flow.
+	ID string
+	// LeaseToken names the claim. Give it back with every change of the Flow.
+	LeaseToken string
+	// FencingToken is the number of the claim, which goes up each time. Give it
+	// back with every change.
 	FencingToken int64
+	// PartitionKey is the group the Flow is in, also when the server chose it.
+	// Give it back with every change.
 	PartitionKey string
-	Type         string
-	State        string
-	RunState     string
-	Payload      any
-	Attributes   map[string]any
+	// Type is empty after [Client.ClaimJobs]: the claim asked for one type, so
+	// the server does not repeat it.
+	Type string
+	// State is "running": the Flow is held by the claim.
+	State string
+	// RunState is the state the Flow was claimed from. It is filled only when
+	// the claim set IncludeState.
+	RunState string
+	// Payload is nil after [Client.ClaimJobs], and batches such as
+	// [Client.CompleteMany] ignore it. Use [Client.ClaimDue] to get payloads.
+	Payload any
+	// Attributes are the facts of the Flow, unless the claim set
+	// IncludeAttributes to false.
+	Attributes map[string]any
 }
 
+// FencedItem names one Flow of [Client.TransitionMany] or [Client.CancelMany],
+// which also work on Flows that nobody holds.
 type FencedItem struct {
-	ID           string
+	// ID is the name of the Flow.
+	ID string
+	// FencingToken is the current number from a claim or from [Client.Get]. It
+	// is 0 before the first claim.
 	FencingToken int64
-	LeaseToken   string
+	// LeaseToken is needed only for a Flow that a worker holds.
+	LeaseToken string
+	// PartitionKey is the group of the Flow. Leave it empty when the batch
+	// names one partition for all.
 	PartitionKey string
 }
 
+// RetryPolicy says how often a Flow is tried again and how long it waits
+// between the tries. Put it into the [PolicyOptions] of a type, or into the
+// [FlowStatePolicy] of one state. Fields left at zero keep the server's values:
+// 3 retries, waiting 1 second and then twice as long each time, up to 30
+// seconds.
+//
+//	_, err := queue.InstallPolicy(ctx, ferricstore.PolicyOptions{
+//		Retry: &ferricstore.RetryPolicy{
+//			MaxRetries: 8,
+//			Backoff:    "exponential",
+//			BaseMS:     2_000,
+//			MaxMS:      10 * 60 * 1000,
+//			JitterPct:  20, // so that a thousand e-mails do not retry in the same second
+//		},
+//	})
 type RetryPolicy struct {
+	// MaxRetries is how often the work is tried again after the first failure,
+	// 0 to 1,000.
 	MaxRetries int
 	// MaxRetriesSet sends MaxRetries even when it is zero.
 	MaxRetriesSet bool
-	Backoff       string
-	BaseMS        int64
+	// Backoff is how the wait grows: "none", "fixed", "linear" or
+	// "exponential".
+	Backoff string
+	// BaseMS is the first wait in milliseconds, at most 30 days.
+	BaseMS int64
 	// BaseMSSet sends BaseMS even when it is zero.
 	BaseMSSet bool
-	MaxMS     int64
+	// MaxMS is the longest wait in milliseconds, at most 30 days.
+	MaxMS int64
 	// MaxMSSet sends MaxMS even when it is zero.
-	MaxMSSet  bool
+	MaxMSSet bool
+	// JitterPct spreads the waits by up to this many percent, 0 to 100, so that
+	// Flows that failed together do not come back together.
 	JitterPct int
 	// JitterPctSet sends JitterPct even when it is zero.
 	JitterPctSet bool
-	ExhaustedTo  string
+	// ExhaustedTo is the state for a Flow that has used up its retries. Empty
+	// means "failed"; a state of your own, such as "manual_review", keeps it
+	// workable.
+	ExhaustedTo string
 }
 
 // FlowStateMode controls how FerricStore claims due work within one Flow state.
@@ -110,7 +256,11 @@ const (
 
 // FlowStatePolicy configures state-scoped Flow policy such as FIFO mode and retry overrides.
 type FlowStatePolicy struct {
-	Mode  FlowStateMode
+	// Mode says whether Flows of this state run side by side or one after the
+	// other; empty keeps what the policy has.
+	Mode FlowStateMode
+	// Retry replaces the retry policy of the type for this state; nil keeps
+	// that of the type.
 	Retry *RetryPolicy
 }
 
@@ -180,65 +330,204 @@ type FetchOrComputeResult struct {
 	OwnershipToken any
 }
 
+// CreateOptions says what a new Flow is and when it may run. Only ID and Type
+// are needed; a [Queue] and a [Workflow] fill those in.
+//
+//	priority := int64(2)
+//	_, err := client.Create(ctx, ferricstore.CreateOptions{
+//		ID:           "reminder-1042",
+//		Type:         "email",
+//		PartitionKey: "tenant-a",
+//		Payload:      "Your parcel arrives tomorrow",
+//		RunAtMS:      now.Add(24 * time.Hour).UnixMilli(), // not before tomorrow
+//		Priority:     &priority,
+//		Idempotent:   ferricstore.Bool(true), // sending this request twice is safe
+//		Attributes:   map[string]any{"region": "eu"},
+//	})
 type CreateOptions struct {
-	ID             string
-	Type           string
-	State          string
-	Payload        any
-	PartitionKey   string
-	ParentFlowID   string
-	RootFlowID     string
-	CorrelationID  string
-	RunAtMS        int64
-	NowMS          int64
-	Priority       *int64
-	Idempotent     *bool
+	// ID is the name of the Flow, up to 256 bytes. Take it from the work, such
+	// as "order-1042": a second create is then refused instead of doing the
+	// work twice.
+	ID string
+	// Type is the kind of work, up to 128 bytes. Workers claim by it.
+	Type string
+	// State is the state the Flow starts in; empty means "queued". It cannot be
+	// "running", which only a claim gives.
+	State string
+	// Payload is the input of the work, encoded by the client's [Codec].
+	Payload any
+	// PartitionKey groups Flows, for example by tenant. Pass it again with
+	// every later call for this Flow. When it is empty the server chooses one
+	// from the id.
+	PartitionKey string
+	// ParentFlowID notes which Flow this one came from. It only makes the
+	// family searchable; for children whose results a parent waits for, use
+	// [Client.SpawnChildren].
+	ParentFlowID string
+	// RootFlowID notes the Flow at the top of the family; empty means the Flow
+	// itself.
+	RootFlowID string
+	// CorrelationID is your own id of the request or trace, up to 256 bytes;
+	// find its Flows with [Client.ByCorrelation].
+	CorrelationID string
+	// RunAtMS is the earliest time a worker gets the Flow, in milliseconds
+	// since 1970. 0 means now.
+	RunAtMS int64
+	// NowMS replaces the client's clock, for tests. ferricstore2 ignores it and
+	// uses its own clock.
+	NowMS int64
+	// Priority is 0, 1 or 2; due Flows with a higher one are claimed first. nil
+	// means 0.
+	Priority *int64
+	// Idempotent set to true makes a repeated create with the same content
+	// succeed. Other content under the same id is still refused.
+	Idempotent *bool
+	// RetentionTTLMS is how long the Flow stays readable after it ended, in
+	// milliseconds. nil takes it from the policy of the type, which is 7 days
+	// if nobody set it.
 	RetentionTTLMS *int64
-	MaxActiveMS    any
-	Values         map[string]any
-	ValueRefs      map[string]string
-	Attributes     map[string]any
-	StateMeta      map[string]any
-	ReturnRecord   bool
+	// MaxActiveMS gives up on the Flow this many milliseconds after its
+	// creation, up to a year: it takes no more changes and ends as failed. nil
+	// uses the policy of the type, and [FlowMaxActiveInfinity] switches the
+	// limit off.
+	MaxActiveMS any
+	// Values are named values stored beside the payload, for parts that not
+	// every step needs to read.
+	Values map[string]any
+	// ValueRefs are named values that are already stored with
+	// [Client.ValuePut], as name and reference.
+	ValueRefs map[string]string
+	// Attributes are facts to search by, such as "region". Up to 16; values are
+	// texts, numbers or booleans.
+	Attributes map[string]any
+	// StateMeta holds facts about the first state, up to 16.
+	StateMeta map[string]any
+	// ReturnRecord makes the call return the new Flow. It costs a second
+	// request, so leave it off when the id is all you need.
+	ReturnRecord bool
 }
 
+// CreateManyOptions describes a batch of Flows for [Client.CreateMany]: the
+// items, and what they have in common.
+//
+//	_, err := client.CreateMany(ctx, ferricstore.CreateManyOptions{
+//		Type:         "email",
+//		PartitionKey: "tenant-a", // one partition: all are created, or none
+//		Items: []ferricstore.CreateItem{
+//			{ID: "welcome-7", Payload: "Welcome, Ann"},
+//			{ID: "welcome-8", Payload: "Welcome, Bob"},
+//		},
+//	})
 type CreateManyOptions struct {
-	PartitionKey   string
-	Items          []CreateItem
-	Type           string
-	State          string
-	RunAtMS        int64
-	NowMS          int64
-	Priority       *int64
-	Idempotent     *bool
-	Independent    *bool
+	// PartitionKey is the partition of all items. When it is empty, each item
+	// names its own, or none does and the server chooses.
+	PartitionKey string
+	// Items are the Flows to create, up to 100,000. An empty list sends
+	// nothing.
+	Items []CreateItem
+	// Type is the kind of work of all items.
+	Type string
+	// State is the state all items start in; empty means "queued".
+	State string
+	// RunAtMS is the earliest time a worker gets the Flows, in milliseconds
+	// since 1970. 0 means now.
+	RunAtMS int64
+	// NowMS replaces the client's clock, for tests. ferricstore2 ignores it and
+	// uses its own clock.
+	NowMS int64
+	// Priority is 0, 1 or 2 for all items; nil means 0.
+	Priority *int64
+	// Idempotent set to true accepts items that exist already with the same
+	// content, so that the batch can be sent again.
+	Idempotent *bool
+	// Independent set to true creates each item on its own: an id that is taken
+	// does not stop the others. The call then reports an error without saying
+	// which item was refused, so read the Flows back with [Client.Get] if that
+	// matters.
+	Independent *bool
+	// RetentionTTLMS is how long the Flows stay readable after they ended, in
+	// milliseconds. nil takes it from the policy of the type.
 	RetentionTTLMS *int64
-	MaxActiveMS    any
-	Values         map[string]any
-	ValueRefs      map[string]string
-	Attributes     map[string]any
-	StateMeta      map[string]any
+	// MaxActiveMS gives up on a Flow this many milliseconds after its creation.
+	// nil uses the policy of the type, and [FlowMaxActiveInfinity] switches the
+	// limit off.
+	MaxActiveMS any
+	// Values are named values that every item gets.
+	Values map[string]any
+	// ValueRefs are stored values that every item gets under these names.
+	ValueRefs map[string]string
+	// Attributes are facts to search by that every item gets, such as the name
+	// of the import.
+	Attributes map[string]any
+	// StateMeta holds facts about the first state, the same for every item.
+	StateMeta map[string]any
 }
 
+// ClaimDueOptions says which due Flows a worker wants and how long it will hold
+// them. Type and Worker are needed.
+//
+//	wait := int64(5_000)
+//	jobs, err := client.ClaimDue(ctx, ferricstore.ClaimDueOptions{
+//		Type:         "video",
+//		Worker:       "encoder-3",
+//		PartitionKey: "ANY",      // Flows of every partition
+//		LeaseMS:      10 * 60_000, // longer than one video takes
+//		Limit:        4,
+//		BlockMS:      &wait, // wait at the server for work instead of asking again
+//	})
 type ClaimDueOptions struct {
-	Type              string
-	State             string
-	States            []string
-	Worker            string
-	PartitionKey      string
-	PartitionKeys     []string
-	LeaseMS           int64
-	Limit             int
-	Priority          *int64
-	NowMS             int64
-	BlockMS           *int64
-	ReclaimExpired    *bool
-	ReclaimRatio      *int64
-	JobOnly           bool
-	Payload           *bool
-	PayloadMaxBytes   *int64
-	Values            []string
-	IncludeState      bool
+	// Type is the kind of work to claim.
+	Type string
+	// State limits the claim to Flows of one state; empty takes every state.
+	State string
+	// States limits the claim to several states. Use it or State.
+	States []string
+	// Worker is the name of this worker, up to 256 bytes. The Flow shows it as
+	// "lease_owner" while it is held.
+	Worker string
+	// PartitionKey limits the claim to one partition; "ANY" takes from all.
+	// When it is empty the claim gets only Flows that were created without a
+	// partition.
+	PartitionKey string
+	// PartitionKeys limits the claim to several partitions. Use it or
+	// PartitionKey.
+	PartitionKeys []string
+	// LeaseMS is how long the worker holds the Flows, in milliseconds; 0 means
+	// 30,000. After that another worker gets them, so make it longer than the
+	// work, or call [Client.ExtendLease].
+	LeaseMS int64
+	// Limit is the most Flows to claim, up to 10,000; 0 means 1. Do not take
+	// more than fits into one lease.
+	Limit int
+	// Priority limits the claim to Flows of this priority; nil takes all, the
+	// highest first.
+	Priority *int64
+	// NowMS replaces the client's clock, for tests. ferricstore2 ignores it and
+	// uses its own clock.
+	NowMS int64
+	// BlockMS makes the server wait this many milliseconds for work when
+	// nothing is due. nil answers at once, and 0 waits without an end.
+	BlockMS *int64
+	// ReclaimExpired says whether to take Flows whose lease ran out, such as
+	// those of a crashed worker. nil means true.
+	ReclaimExpired *bool
+	// ReclaimRatio is the share of Limit, in percent, that goes to such Flows
+	// first; nil means 25.
+	ReclaimRatio *int64
+	// JobOnly is set by [Client.ClaimJobs] itself; leave it false.
+	JobOnly bool
+	// Payload set to false leaves the payloads out. nil and true fetch them,
+	// however large they are.
+	Payload *bool
+	// PayloadMaxBytes leaves out payloads larger than this; the record then has
+	// PayloadRef and PayloadOmitted.
+	PayloadMaxBytes *int64
+	// Values are the names of the named values to fetch with each Flow.
+	Values []string
+	// IncludeState makes [Client.ClaimJobs] fill RunState.
+	IncludeState bool
+	// IncludeAttributes set to false makes [Client.ClaimJobs] leave the
+	// attributes out, which saves bytes.
 	IncludeAttributes *bool
 	// ForkGroup and ForkArm claim one arm of a fork group (FerricStore
 	// 0.12.25+); set both, and no partition.
@@ -254,20 +543,51 @@ type ClaimDueOptions struct {
 	PreferWindowMS int64
 }
 
+// ReclaimOptions says which abandoned Flows [Client.Reclaim] takes over. Type
+// and Worker are needed.
+//
+//	abandoned, err := client.Reclaim(ctx, ferricstore.ReclaimOptions{
+//		Type:         "video",
+//		Worker:       "janitor",
+//		PartitionKey: "ANY",
+//		Limit:        20,
+//	})
 type ReclaimOptions struct {
-	Type              string
-	State             string
-	Worker            string
-	PartitionKey      string
-	PartitionKeys     []string
-	LeaseMS           int64
-	Limit             int
-	Priority          *int64
-	NowMS             int64
-	JobOnly           bool
-	Payload           *bool
-	PayloadMaxBytes   *int64
-	Values            []string
+	// Type is the kind of work to take over.
+	Type string
+	// State may be left empty or be "running", as only a held Flow can have a
+	// lease that ran out.
+	State string
+	// Worker is the name of the worker that takes the Flows over.
+	Worker string
+	// PartitionKey limits the call to one partition; "ANY" takes from all. When
+	// it is empty only Flows that were created without a partition are taken.
+	PartitionKey string
+	// PartitionKeys limits the call to several partitions. Use it or
+	// PartitionKey.
+	PartitionKeys []string
+	// LeaseMS is how long the new worker holds the Flows, in milliseconds; 0
+	// means 30,000.
+	LeaseMS int64
+	// Limit is the most Flows to take over; 0 means 1.
+	Limit int
+	// Priority limits the call to Flows of this priority; nil takes all.
+	Priority *int64
+	// NowMS replaces the client's clock, for tests. ferricstore2 ignores it and
+	// uses its own clock.
+	NowMS int64
+	// JobOnly is set by [Client.ReclaimJobs] itself; leave it false.
+	JobOnly bool
+	// Payload set to false leaves the payloads out. nil and true fetch them,
+	// however large they are.
+	Payload *bool
+	// PayloadMaxBytes leaves out payloads larger than this; the record then has
+	// PayloadRef and PayloadOmitted.
+	PayloadMaxBytes *int64
+	// Values are the names of the named values to fetch with each Flow.
+	Values []string
+	// IncludeAttributes set to false makes [Client.ReclaimJobs] leave the
+	// attributes out.
 	IncludeAttributes *bool
 	// PreferPartitions are the partitions to take Flows from first, best
 	// first; the others follow once those have none due (ferricstore2 0.2.12
@@ -279,11 +599,32 @@ type ReclaimOptions struct {
 	PreferWindowMS int64
 }
 
+// NamedValues changes what is stored beside the payload, in the same write as a
+// transition, a completion or a signal. A step can so record what it found and
+// move on together. The options of those calls embed it.
+//
+//	_, err := client.Transition(ctx, ferricstore.TransitionOptions{
+//		ID: job.ID, FromState: "running", ToState: "packed",
+//		LeaseToken: job.LeaseToken, FencingToken: job.FencingToken, PartitionKey: job.PartitionKey,
+//		NamedValues: ferricstore.NamedValues{
+//			Values:          map[string]any{"label": "box 12"},
+//			AttributesMerge: map[string]any{"warehouse": "north"},
+//			DropValues:      []string{"draft"},
+//		},
+//	})
 type NamedValues struct {
-	Values           map[string]any
-	ValueRefs        map[string]string
-	DropValues       []string
-	OverrideValues   []string
-	AttributesMerge  map[string]any
+	// Values are the named values to add. A name that is set already is refused
+	// unless it is in OverrideValues.
+	Values map[string]any
+	// ValueRefs are the named values to add by reference, for data that is
+	// stored already.
+	ValueRefs map[string]string
+	// DropValues are the names to take away from the Flow.
+	DropValues []string
+	// OverrideValues are the names in Values that may replace a value.
+	OverrideValues []string
+	// AttributesMerge sets these attributes and keeps the others.
+	AttributesMerge map[string]any
+	// AttributesDelete are the attributes to take away.
 	AttributesDelete []string
 }
