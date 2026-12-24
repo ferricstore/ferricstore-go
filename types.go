@@ -131,11 +131,12 @@ type CreateItem struct {
 }
 
 // ChildSpec is one child Flow for [Client.SpawnChildren] or
-// [WorkflowContext.WaitForChildren].
+// [WaitForChildren].
 type ChildSpec struct {
 	// ID is the name of the child, such as "order-1042:invoice".
 	ID string
-	// Type is the kind of work of the child, which its own workers claim by.
+	// Type is the kind of work of the child, which its own workers claim by. The
+	// child starts in the state "queued", so a [Workflow] for it begins there.
 	Type string
 	// Payload is the input of the child, encoded by the client's [Codec].
 	Payload any
@@ -470,7 +471,7 @@ type CreateManyOptions struct {
 //	jobs, err := client.ClaimDue(ctx, ferricstore.ClaimDueOptions{
 //		Type:         "video",
 //		Worker:       "encoder-3",
-//		PartitionKey: "ANY",      // Flows of every partition
+//		PartitionKey: "ANY",       // Flows of every partition
 //		LeaseMS:      10 * 60_000, // longer than one video takes
 //		Limit:        4,
 //		BlockMS:      &wait, // wait at the server for work instead of asking again

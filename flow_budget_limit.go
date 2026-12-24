@@ -298,8 +298,9 @@ func (c *Client) BudgetList(ctx context.Context, scope, partitionKey string, lim
 //	}
 //	fmt.Println("may open", held.Lease.Available, "connections")
 //
-// To cap how many Flows of a type run at once you need none of this: set a
-// "running" limit in the policy of the type. For an amount per hour use
+// To cap how many Flows of a type run at once you need none of this: the policy
+// of a type has a "running" limit. This package has no option for it, so set it
+// over the server's HTTP API. For an amount per hour use
 // [Client.BudgetReserve].
 func (c *Client) LimitLease(ctx context.Context, scope string, shardID, amount, ttlMS int64, limit, nowMS *int64) (LimitResult, error) {
 	if err := validateLimitLease(scope, shardID, amount, ttlMS, limit, nowMS); err != nil {

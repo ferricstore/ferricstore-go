@@ -427,6 +427,7 @@ func (c *Client) ApprovalRequest(ctx context.Context, id string, opt ApprovalReq
 //	_, err = client.Signal(ctx, ferricstore.SignalOptions{
 //		ID: "order-1042", PartitionKey: "tenant-a",
 //		Signal: "refund_approved", TransitionTo: "refund",
+//		IfStates: []string{"awaiting_approval"},
 //	})
 //
 // The first answer counts. A second, different one gives an error such as

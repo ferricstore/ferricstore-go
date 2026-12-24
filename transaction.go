@@ -54,7 +54,7 @@ type Transaction struct {
 // It holds the whole client until Exec, Discard or [Client.Unwatch]: calls from
 // other goroutines wait or run inside this session. Use a separate client for
 // it. All keys must share one hash slot on a cluster. To change a single key,
-// [KeyValueStore.CAS] is simpler.
+// [Client.CAS] is simpler.
 func (c *Client) Watch(ctx context.Context, keys ...string) error {
 	if len(keys) == 0 {
 		return errors.New("WATCH requires at least one key")

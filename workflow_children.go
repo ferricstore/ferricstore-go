@@ -76,8 +76,9 @@ func (WaitForChildrenResult) kind() string { return "wait_for_children" }
 //		}), nil
 //	})
 //
-// Workers of the type "page" do the children. The parent then goes on in
-// "bind", where [WorkflowContext.ChildResults] reads what they made.
+// Workers of the type "page" take the children in the state "queued". The parent
+// then goes on in "bind", where [WorkflowContext.ChildResults] reads what they
+// made.
 func WaitForChildren(children []ChildSpec, opt WaitForChildrenOptions) WaitForChildrenResult {
 	return WaitForChildrenResult{Children: slices.Clone(children), WaitForChildrenOptions: opt}
 }

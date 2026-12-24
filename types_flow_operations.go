@@ -222,8 +222,9 @@ type PolicyOptions struct {
 	// States holds retry policies for single states. Use StatePolicies when a
 	// state also needs a Mode.
 	States map[string]RetryPolicy
-	// Replace requests a complete policy replacement. Nil keeps the server's
-	// default deep-patch behavior.
+	// Replace true puts everything these options leave out back to its default.
+	// False changes only what they name. Nil means false, except for
+	// [Workflow.InstallPolicy], where it means true.
 	Replace *bool
 	// ExpectedGeneration changes the policy only if its generation is still
 	// this, so that two deploys cannot overwrite each other. 0 means only if
@@ -842,8 +843,7 @@ type HistoryOptions struct {
 }
 
 // SpawnChildrenOptions starts children for a Flow and says what the parent does
-// when they end. In a workflow handler, [WorkflowContext.WaitForChildren] fills
-// most of it in.
+// when they end. In a workflow handler, [WaitForChildren] fills most of it in.
 //
 //	_, err := client.SpawnChildren(ctx, ferricstore.SpawnChildrenOptions{
 //		ID: job.ID, PartitionKey: job.PartitionKey,
