@@ -438,8 +438,8 @@ type CreateManyOptions struct {
 	// PartitionKey is the partition of all items. When it is empty, each item
 	// names its own, or none does and the server chooses.
 	PartitionKey string
-	// Items are the Flows to create, up to 100,000. An empty list sends
-	// nothing.
+	// Items are the Flows to create, up to 1,000 on FerricStore and 100,000 on
+	// ferricstore2. An empty list sends nothing.
 	Items []CreateItem
 	// Type is the kind of work of all items.
 	Type string
@@ -512,8 +512,8 @@ type ClaimDueOptions struct {
 	// 30,000. After that another worker gets them, so make it longer than the
 	// work, or call [Client.ExtendLease].
 	LeaseMS int64
-	// Limit is the most Flows to claim, up to 10,000; 0 means 1. Do not take
-	// more than fits into one lease.
+	// Limit is the most Flows to claim, up to 1,000 on FerricStore and 10,000 on
+	// ferricstore2; 0 means 1. Do not take more than fits into one lease.
 	Limit int
 	// Priority limits the claim to Flows of this priority; nil takes all, the
 	// highest first.

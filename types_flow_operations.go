@@ -124,8 +124,8 @@ type RunStepsItem struct {
 //		Result:       "ok",
 //	})
 type RunStepsManyOptions struct {
-	// Items are the Flows to write, up to 100,000, and up to 100,000 items
-	// times steps.
+	// Items are the Flows to write: up to 1,000 on FerricStore, and on
+	// ferricstore2 up to 100,000 items, and as many items times steps.
 	Items []RunStepsItem
 	// Type is the kind of work of all items.
 	Type string
@@ -504,8 +504,9 @@ type CompleteManyOptions struct {
 	// nothing. When it is empty, each item needs its own partition, as claims
 	// report it.
 	PartitionKey string
-	// Items are the claimed Flows, up to 100,000, as [Client.ClaimJobs]
-	// returned them. An empty list sends nothing.
+	// Items are the claimed Flows as [Client.ClaimJobs] returned them, up to
+	// 1,000 on FerricStore and 100,000 on ferricstore2. An empty list sends
+	// nothing.
 	Items []ClaimedItem
 	// Result is stored with every Flow of the batch.
 	Result any
@@ -551,8 +552,8 @@ type TransitionManyOptions struct {
 	// ToState is the state they go to. It cannot be "running" or one of the
 	// ends.
 	ToState string
-	// Items are the Flows, up to 100,000, each with both tokens of its claim.
-	// An empty list sends nothing.
+	// Items are the Flows, each with both tokens of its claim, up to 1,000 on
+	// FerricStore and 100,000 on ferricstore2. An empty list sends nothing.
 	Items []FencedItem
 	// Payload is a new payload for every Flow; nil keeps the old ones.
 	Payload any
@@ -587,8 +588,9 @@ type RetryManyOptions struct {
 	// nothing. When it is empty, each item needs its own partition, as claims
 	// report it.
 	PartitionKey string
-	// Items are the claimed Flows, up to 100,000, as [Client.ClaimJobs]
-	// returned them. An empty list sends nothing.
+	// Items are the claimed Flows as [Client.ClaimJobs] returned them, up to
+	// 1,000 on FerricStore and 100,000 on ferricstore2. An empty list sends
+	// nothing.
 	Items []ClaimedItem
 	// Error is what went wrong, stored with every Flow.
 	Error any
@@ -625,8 +627,9 @@ type FailManyOptions struct {
 	// nothing. When it is empty, each item needs its own partition, as claims
 	// report it.
 	PartitionKey string
-	// Items are the claimed Flows, up to 100,000, as [Client.ClaimJobs]
-	// returned them. An empty list sends nothing.
+	// Items are the claimed Flows as [Client.ClaimJobs] returned them, up to
+	// 1,000 on FerricStore and 100,000 on ferricstore2. An empty list sends
+	// nothing.
 	Items []ClaimedItem
 	// Error is why the work cannot succeed, stored with every Flow.
 	Error any
@@ -663,8 +666,8 @@ type CancelManyOptions struct {
 	// PartitionKey is the partition all items share, and makes the batch all or
 	// nothing. When it is empty, each item needs its own partition.
 	PartitionKey string
-	// Items are the Flows, up to 100,000, with their fencing tokens. An empty
-	// list sends nothing.
+	// Items are the Flows with their fencing tokens, up to 1,000 on FerricStore
+	// and 100,000 on ferricstore2. An empty list sends nothing.
 	Items []FencedItem
 	// Reason is why, stored as the error of every Flow.
 	Reason any
@@ -861,7 +864,8 @@ type HistoryOptions struct {
 type SpawnChildrenOptions struct {
 	// ID is the name of the parent.
 	ID string
-	// Children are the Flows to start, 1 to 100,000.
+	// Children are the Flows to start: 1 to 1,000 on FerricStore, 1 to 100,000
+	// on ferricstore2.
 	Children []ChildSpec
 	// PartitionKey is the partition of the parent. It is needed; children
 	// without their own go there too.

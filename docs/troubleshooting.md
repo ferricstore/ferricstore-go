@@ -178,6 +178,7 @@ them.
 | `busy`, `BUSY flow shards are overloaded, retry later` | too much is waiting, or memory or disk is nearly full. Nothing ran | the client waits and tries once more. If it goes on: more workers, or more room |
 | `reroute` | this machine does not lead the shard. Nothing ran | connect with [`NewTopologyClientFromURLs`](configuration.md#a-cluster) |
 | `ferricstore native request body exceeds 16777216-byte encoding limit` | one request is larger than 16 MiB. Nothing was sent | smaller batches, or keep the data [somewhere else](values.md#which-place-for-what) |
+| `ERR flow batch item count exceeds maximum 1000`, `ERR flow limit exceeds maximum 1000` | FerricStore takes 1,000 Flows in a batch and in a claim. `ferricstore2` takes 100,000 and 10,000 | split it |
 | `ERR reply exceeds the response limit` | the answer is larger than 64 MiB | ask for fewer at a time |
 | `ERR too many blocked FLOW.CLAIM_DUE requests are waiting` | too many workers wait with `BlockMS` | fewer claims with a larger `Limit` |
 | `GOVERNANCE_...` | a budget, a limit, an approval or an effect says no | [Budgets and limits](governance.md) |
