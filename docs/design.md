@@ -57,10 +57,6 @@ Codecs apply to payloads, named values, value refs reads, and store wrappers whe
 
 ## Package Shape
 
-The module root is the import path:
-
-```go
-import ferricstore "github.com/ferricstore/ferricstore-go"
-```
+The module root is the import path: `import ferricstore "github.com/ferricstore/ferricstore-go"`.
 
 Examples live under `examples/`. Benchmarks live under `cmd/dbos-style-benchmark` and `cmd/kv-benchmark`.

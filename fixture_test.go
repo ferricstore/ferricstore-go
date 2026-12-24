@@ -232,28 +232,28 @@ func TestToolchainPinsIncludeTLSVulnerabilityFix(t *testing.T) {
 	}
 }
 
-func TestREADMEUsesCurrentScheduleAPI(t *testing.T) {
-	body, err := os.ReadFile("README.md")
+func TestScheduleGuideUsesCurrentScheduleAPI(t *testing.T) {
+	body, err := os.ReadFile("docs/schedules.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	contents := string(body)
 	if strings.Contains(contents, `"id":    "report-{{fire_id}}"`) {
-		t.Fatal("README recurring schedule example must use id_prefix instead of a fixed id")
+		t.Fatal("the recurring schedule example must use id_prefix instead of a fixed id")
 	}
 	if !strings.Contains(contents, `"id_prefix": "report-"`) {
-		t.Fatal("README schedule example should demonstrate a valid recurring id_prefix")
+		t.Fatal("the schedule example should demonstrate a valid recurring id_prefix")
 	}
 	if strings.Contains(contents, "ScheduleListOptions{Limit:") {
-		t.Fatal("README uses the removed ScheduleListOptions.Limit field")
+		t.Fatal("the schedule guide uses the removed ScheduleListOptions.Limit field")
 	}
 	if !strings.Contains(contents, "ScheduleListOptions{Count:") {
-		t.Fatal("README should use ScheduleListOptions.Count")
+		t.Fatal("the schedule guide should use ScheduleListOptions.Count")
 	}
 }
 
 func TestProjectDocsDescribeProductionGates(t *testing.T) {
-	for _, path := range []string{"README.md", "CONTRIBUTING.md", "RELEASE.md"} {
+	for _, path := range []string{"docs/development.md", "CONTRIBUTING.md", "RELEASE.md"} {
 		body, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
