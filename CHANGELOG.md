@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Deprecate legacy Elixir-only `FERRICSTORE.TELEMETRY` wrappers
+  `Client.TelemetryFlowQuery` and `Client.FlowHistory` (unsupported on
+  `ferricstore2` and embedded nodes) in favor of `Client.FlowQuery`
+  (`FLOW.QUERY` / FQL1) and `Client.History` (`FLOW.HISTORY`).
+
 ## 0.19.0 - 2026-12-23
 
 - Release claimed Flows (ferricstore2 0.2.11 or newer): `Client.Release` and

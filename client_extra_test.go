@@ -2,7 +2,11 @@ package ferricstore
 
 import (
 	"context"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -319,4 +323,122 @@ func TestManagementHelpersBuildNarrowCommands(t *testing.T) {
 			t.Fatalf("unexpected call %d\n got: %#v\nwant: %#v", i, exec.calls[i], want[i])
 		}
 	}
+}
+
+func TestLegacyTelemetryFlowMethodsAreDeprecated(t *testing.T) {
+	tests := []struct {
+		file                string
+		method              string
+		wantDocContains     []string
+		wantDeprecatedTerms []string
+	}{
+		{
+			file:            "client_extra.go",
+			method:          "TelemetryFlowQuery",
+			wantDocContains: []string{"FERRICSTORE.TELEMETRY", "FLOW_QUERY"},
+			wantDeprecatedTerms: []string{
+				"FERRICSTORE.TELEMETRY",
+				"Elixir-only",
+				"ferricstore2",
+				"embedded",
+				"FlowQuery",
+				"FLOW.QUERY",
+				"FQL1",
+			},
+		},
+		{
+			file:            "client_extra.go",
+			method:          "FlowHistory",
+			wantDocContains: []string{"FERRICSTORE.TELEMETRY", "FLOW_HISTORY"},
+			wantDeprecatedTerms: []string{
+				"FERRICSTORE.TELEMETRY",
+				"Elixir-only",
+				"ferricstore2",
+				"embedded",
+				"History",
+				"FLOW.HISTORY",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.method, func(t *testing.T) {
+			docText := clientMethodDocText(t, tt.file, tt.method)
+			normalizedDoc := normalizeWhitespace(docText)
+			for _, term := range tt.wantDocContains {
+				if !strings.Contains(normalizedDoc, term) {
+					t.Errorf("%s doc comment is missing %q: %q", tt.method, term, docText)
+				}
+			}
+
+			deprecatedParagraph, ok := deprecatedDocParagraph(docText)
+			if !ok {
+				t.Fatalf("%s doc comment is missing a Go Deprecated: paragraph: %q", tt.method, docText)
+			}
+			normalizedDeprecated := normalizeWhitespace(deprecatedParagraph)
+			for _, term := range tt.wantDeprecatedTerms {
+				if !strings.Contains(normalizedDeprecated, term) {
+					t.Errorf("%s Deprecated paragraph is missing %q: %q", tt.method, term, deprecatedParagraph)
+				}
+			}
+		})
+	}
+
+	// Ensure the canonical FLOW.QUERY and FLOW.HISTORY methods are not deprecated.
+	for _, active := range []struct {
+		file   string
+		method string
+	}{
+		{file: "flow_query.go", method: "FlowQuery"},
+		{file: "client_flow_read.go", method: "History"},
+	} {
+		t.Run(active.method+"_not_deprecated", func(t *testing.T) {
+			docText := clientMethodDocText(t, active.file, active.method)
+			if _, ok := deprecatedDocParagraph(docText); ok || strings.Contains(strings.ToLower(docText), "deprecated:") {
+				t.Fatalf("%s must not be marked deprecated: %q", active.method, docText)
+			}
+		})
+	}
+}
+
+func clientMethodDocText(t *testing.T, filename, methodName string) string {
+	t.Helper()
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, filename, nil, parser.ParseComments)
+	if err != nil {
+		t.Fatalf("parse %s: %v", filename, err)
+	}
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv == nil || len(fn.Recv.List) != 1 || fn.Name.Name != methodName {
+			continue
+		}
+		star, ok := fn.Recv.List[0].Type.(*ast.StarExpr)
+		if !ok {
+			continue
+		}
+		ident, ok := star.X.(*ast.Ident)
+		if !ok || ident.Name != "Client" {
+			continue
+		}
+		if fn.Doc == nil {
+			return ""
+		}
+		return fn.Doc.Text()
+	}
+	t.Fatalf("method (*Client).%s not found in %s", methodName, filename)
+	return ""
+}
+
+func deprecatedDocParagraph(docText string) (string, bool) {
+	for _, paragraph := range strings.Split(strings.TrimSpace(docText), "\n\n") {
+		if strings.HasPrefix(paragraph, "Deprecated: ") {
+			return paragraph, true
+		}
+	}
+	return "", false
+}
+
+func normalizeWhitespace(text string) string {
+	return strings.Join(strings.Fields(text), " ")
 }
