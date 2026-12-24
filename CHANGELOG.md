@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.20.0 - 2026-12-24
+
 - Format `(*FlowQueryError).Error()` to surface diagnostic message (falling
   back to code), `[code]`, `(line X, column Y, byte Z)` position, detail, and
   `Hint:` text when present; expand README and GoDoc coverage for FQL1
