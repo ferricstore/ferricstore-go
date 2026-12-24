@@ -174,7 +174,7 @@ Default behavior matches the Python SDK for normal client usage: one native prot
 | `capabilities` | `Capabilities` | Covered |
 | namespace management | `EnsureNamespace`, `GetNamespace`, `ListNamespaces`, `DeleteNamespace` | Covered |
 | quota management | `SetQuota`, `GetQuota`, `QuotaUsage` | Covered |
-| safe management telemetry | `ClusterInfo`, `NamespaceUsage`, `TelemetryFlowQuery`, `FlowHistory` | Covered |
+| safe management telemetry | `ClusterInfo`, `NamespaceUsage`, `TelemetryFlowQuery`, `FlowHistory` | Covered (`TelemetryFlowQuery` and `FlowHistory` are deprecated legacy Elixir-only `FERRICSTORE.TELEMETRY` wrappers; use `FlowQuery` and `History`) |
 | trusted native request context | `RequestContext`, `CommandExecWithContext` | Covered |
 
 ## Current Gaps

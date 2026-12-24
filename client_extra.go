@@ -318,6 +318,12 @@ func (c *Client) NamespaceUsage(ctx context.Context, prefix string) (map[string]
 	return normalizedAdminMap(value)
 }
 
+// TelemetryFlowQuery sends the legacy Elixir-only FERRICSTORE.TELEMETRY
+// FLOW_QUERY management command.
+//
+// Deprecated: FERRICSTORE.TELEMETRY is legacy Elixir-only and unsupported on
+// ferricstore2 and embedded nodes; use FlowQuery to run FLOW.QUERY (FQL1)
+// queries instead.
 func (c *Client) TelemetryFlowQuery(ctx context.Context, attrs map[string]any) ([]any, error) {
 	args := []any{"FERRICSTORE.TELEMETRY", "FLOW_QUERY"}
 	pairs, err := managementPairArgs(attrs)
@@ -332,6 +338,11 @@ func (c *Client) TelemetryFlowQuery(ctx context.Context, attrs map[string]any) (
 	return adminArrayResponse(value)
 }
 
+// FlowHistory sends the legacy Elixir-only FERRICSTORE.TELEMETRY FLOW_HISTORY
+// management command.
+//
+// Deprecated: FERRICSTORE.TELEMETRY is legacy Elixir-only and unsupported on
+// ferricstore2 and embedded nodes; use History to run FLOW.HISTORY instead.
 func (c *Client) FlowHistory(ctx context.Context, id string, attrs map[string]any) ([]any, error) {
 	args := []any{"FERRICSTORE.TELEMETRY", "FLOW_HISTORY", id}
 	pairs, err := managementPairArgs(attrs)
