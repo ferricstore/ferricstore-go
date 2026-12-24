@@ -16,11 +16,16 @@ FerricStore, with Docker, from a checkout of this repository:
 docker compose up -d ferricstore
 ```
 
-Or `ferricstore2`, with Node.js and without Docker:
+Or `ferricstore2`, one program without Docker:
 
 ```bash
-npx -p @ferricstore/ferricstore2 ferricstore2 --data-dir ./flows
+VERSION=0.2.13 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
+curl -L https://github.com/ferricstore/ferricstore2/releases/download/v$VERSION/ferricstore2-v$VERSION-$PLATFORM.tar.gz | tar -xz
+./ferricstore2-v$VERSION-$PLATFORM/ferricstore2 --data-dir ./flows
 ```
+
+It is ready when it prints `READY port=6388`. From ferricstore2 0.2.14 on,
+`npx @ferricstore/ferricstore2 --data-dir ./flows` does the same.
 
 Both listen on `127.0.0.1:6388`.
 

@@ -19,7 +19,14 @@ Start a server, on `127.0.0.1:6388`:
 
 ```bash
 docker compose up -d ferricstore  # from a checkout of this repository
-npx -p @ferricstore/ferricstore2 ferricstore2 --data-dir ./flows  # or without Docker
+```
+
+Or, without Docker, `ferricstore2`, which has Flows but no key-value side:
+
+```bash
+VERSION=0.2.13 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
+curl -L https://github.com/ferricstore/ferricstore2/releases/download/v$VERSION/ferricstore2-v$VERSION-$PLATFORM.tar.gz | tar -xz
+./ferricstore2-v$VERSION-$PLATFORM/ferricstore2 --data-dir ./flows
 ```
 
 Get the SDK, with Go 1.24 or newer:
