@@ -130,6 +130,11 @@ for ctx.Err() == nil {
 }
 ```
 
+In a loop of your own, `ferricstore2` can also let the claim wait for its turn: set
+`BlockMS` of `ClaimDueOptions` to 0. FerricStore refuses such a claim all the same. With
+several workers, FerricStore 0.12.26 may also answer `ERR flow limit record is corrupt`;
+the place that claim took is free again when its lease ends.
+
 ### Anything else
 
 For connections to an old database, or calls to a provider, use credits. Each process
