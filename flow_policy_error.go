@@ -33,7 +33,7 @@ func (e *StalePolicyGenerationError) Error() string {
 	)
 }
 
-// Unwrap returns the answer of the server.
+// Unwrap returns the answer of the server, for [errors.As] with a [NativeError].
 func (e *StalePolicyGenerationError) Unwrap() error {
 	if e == nil {
 		return nil

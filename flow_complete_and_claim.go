@@ -41,7 +41,8 @@ type CompleteAndClaimResult struct {
 	// CompleteErr is the completion side's error; a *CompleteItemsError names
 	// the items the server rejected while it completed the others.
 	CompleteErr error
-	// ClaimErr is the claim side's error.
+	// ClaimErr is the error of the claim, or nil. The completions may have
+	// worked all the same.
 	ClaimErr error
 }
 

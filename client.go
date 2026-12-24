@@ -55,7 +55,8 @@ type typedCommandStateExecutor interface {
 	doTypedWithState(ctx context.Context, allowQueued bool, args ...any) (any, bool, error)
 }
 
-// PipelineFailure identifies one failed command in a non-atomic pipeline.
+// PipelineFailure is one command of a pipeline that failed. The commands before
+// and after it were run all the same. See [PipelineError].
 type PipelineFailure struct {
 	// Index is the position of the failed command in the slice given to
 	// Pipeline, counted from 0.

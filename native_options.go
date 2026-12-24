@@ -79,8 +79,9 @@ type nativeEventSubscription struct {
 	handler func(nativeServerEvent)
 }
 
-// NativeOption changes one or more settings of a native connection. Options
-// apply in the order given.
+// NativeOption changes one or more settings of a native connection. Functions
+// such as [WithNativeCredentials] and [WithNativeTLS] make them; pass them to
+// [WithNativeOptions] or [NewNativeExecutor]. They apply in the order given.
 type NativeOption func(*NativeOptions)
 
 // WithNativeCredentials signs in with an ACL user of the server on every

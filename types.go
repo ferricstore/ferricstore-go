@@ -245,17 +245,32 @@ type RetryPolicy struct {
 	ExhaustedTo string
 }
 
-// FlowStateMode controls how FerricStore claims due work within one Flow state.
+// FlowStateMode says whether the Flows of a state are worked on side by side or
+// one after the other. Set it in a [FlowStatePolicy].
 type FlowStateMode string
 
 const (
-	// FlowStateModeParallel keeps the default parallel claim behavior for a state.
+	// FlowStateModeParallel lets workers take any number of Flows of the state at
+	// once. It is what a state does unless you say otherwise.
 	FlowStateModeParallel FlowStateMode = "PARALLEL"
-	// FlowStateModeFIFO opts a state into per-partition FIFO claiming.
+	// FlowStateModeFIFO hands out the Flows of the state in the order they came,
+	// one at a time within a partition: the messages of one conversation. The
+	// Flows need a PartitionKey and take no Priority.
 	FlowStateModeFIFO FlowStateMode = "FIFO"
 )
 
-// FlowStatePolicy configures state-scoped Flow policy such as FIFO mode and retry overrides.
+// FlowStatePolicy holds the rules of one state, for what the policy of the whole
+// type does not fit: messages of one conversation in order, or more patience
+// with a slow carrier. Give it to [Workflow.State] or to StatePolicies of
+// [PolicyOptions].
+//
+//	answer := func(ctx context.Context, w ferricstore.WorkflowContext) (ferricstore.Outcome, error) {
+//		return ferricstore.CompleteWith("hello"), nil
+//	}
+//	workflow.State("answer", answer, ferricstore.FlowStatePolicy{
+//		Mode:  ferricstore.FlowStateModeFIFO,
+//		Retry: &ferricstore.RetryPolicy{MaxRetries: 20, Backoff: "fixed", BaseMS: 60_000},
+//	})
 type FlowStatePolicy struct {
 	// Mode says whether Flows of this state run side by side or one after the
 	// other; empty keeps what the policy has.
@@ -398,8 +413,8 @@ type CreateOptions struct {
 	// ValueRefs are named values that are already stored with
 	// [Client.ValuePut], as name and reference.
 	ValueRefs map[string]string
-	// Attributes are facts to search by, such as "region". Up to 16; values are
-	// texts, numbers or booleans.
+	// Attributes are facts to search by, such as "region". Up to 16; a value is a
+	// text, a number, a boolean, or a list of up to 16 texts.
 	Attributes map[string]any
 	// StateMeta holds facts about the first state, up to 16.
 	StateMeta map[string]any

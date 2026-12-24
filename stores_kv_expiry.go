@@ -86,6 +86,7 @@ func (s *KeyValueStore) ExpireAtWithOptions(
 // is in milliseconds since 1970.
 //
 //	end := time.Now().Add(time.Hour).UnixMilli()
+//	// LT: only if that is sooner than the end the offer has now
 //	shortened, err := client.KV().PExpireAtWithOptions(ctx, "offer:12", end, ferricstore.ExpireOptions{LT: true})
 func (s *KeyValueStore) PExpireAtWithOptions(
 	ctx context.Context,

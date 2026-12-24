@@ -274,7 +274,9 @@ func (e *FlowQueryError) Unwrap() error {
 	return e.cause
 }
 
-// FlowQueryIndexRegistry is the version of the list of indexes.
+// FlowQueryIndexRegistry says which version of the list of indexes a report is
+// about. Compare it with that of an earlier report to see whether an index was
+// added, changed or removed.
 type FlowQueryIndexRegistry struct {
 	// Epoch goes up when the list is started anew.
 	Epoch uint64

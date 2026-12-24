@@ -8,7 +8,7 @@ type EffectResult struct {
 	// ID is the id of the record itself, when the server sends one. Find an
 	// effect by FlowID and EffectKey instead.
 	ID string
-	// FlowID is the Flow that does it.
+	// FlowID is the Flow that the effect belongs to.
 	FlowID string
 	// PartitionKey is the partition of the Flow. A Flow created without one has
 	// a key the server made up, such as "__flow_auto__:219".
