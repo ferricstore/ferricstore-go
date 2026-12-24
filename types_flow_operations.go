@@ -413,7 +413,7 @@ type FailOptions struct {
 // needed, and LeaseToken when a worker holds the Flow; [Client.Get] returns
 // both.
 //
-//	order, err := client.Get(ctx, "order-1042", "", nil)
+//	order, err := client.Get(ctx, "order-1042", "tenant-a", nil)
 //	if err != nil || order == nil {
 //		return err
 //	}
@@ -526,29 +526,32 @@ type CompleteManyOptions struct {
 	NamedValues
 }
 
-// TransitionManyOptions moves a batch of Flows from one state to another.
+// TransitionManyOptions moves a batch of claimed Flows to another state.
 //
+//	packed := make([]ferricstore.FencedItem, 0, len(jobs))
+//	for _, job := range jobs {
+//		packed = append(packed, ferricstore.FencedItem{
+//			ID: job.ID, LeaseToken: job.LeaseToken, FencingToken: job.FencingToken,
+//			PartitionKey: job.PartitionKey,
+//		})
+//	}
 //	_, err := client.TransitionMany(ctx, ferricstore.TransitionManyOptions{
-//		PartitionKey: "tenant-a",
-//		FromState:    "on_hold",
-//		ToState:      "queued",
-//		Items: []ferricstore.FencedItem{
-//			{ID: "order-7", FencingToken: 1},
-//			{ID: "order-8", FencingToken: 3},
-//		},
+//		FromState: "running", // claimed Flows are running
+//		ToState:   "packed",
+//		Items:     packed,
 //	})
 type TransitionManyOptions struct {
 	// PartitionKey is the partition all items share, and makes the batch all or
 	// nothing. When it is empty, each item needs its own partition.
 	PartitionKey string
-	// FromState is the state every Flow must be in now. That is "running" for
+	// FromState is the state every Flow must be in now, which is "running" for
 	// claimed Flows.
 	FromState string
 	// ToState is the state they go to. It cannot be "running" or one of the
 	// ends.
 	ToState string
-	// Items are the Flows, up to 100,000, with their fencing tokens, and their
-	// lease tokens if you hold them. An empty list sends nothing.
+	// Items are the Flows, up to 100,000, each with both tokens of its claim.
+	// An empty list sends nothing.
 	Items []FencedItem
 	// Payload is a new payload for every Flow; nil keeps the old ones.
 	Payload any
@@ -684,6 +687,7 @@ type CancelManyOptions struct {
 //
 //	_, err := client.Signal(ctx, ferricstore.SignalOptions{
 //		ID:             "order-1042",
+//		PartitionKey:   "tenant-a", // as it was created
 //		Signal:         "paid",
 //		IdempotencyKey: "evt_81", // the provider may call twice
 //		IfStates:       []string{"awaiting_payment"},
@@ -721,9 +725,10 @@ type SignalOptions struct {
 // Name it is a shared value; with both it is a named value of that Flow.
 //
 //	_, err := client.ValuePut(ctx, "12 Elm St", ferricstore.ValuePutOptions{
-//		OwnerFlowID: "order-1042",
-//		Name:        "address",
-//		Override:    ferricstore.Bool(true), // replace the old address
+//		OwnerFlowID:  "order-1042",
+//		PartitionKey: "tenant-a",
+//		Name:         "address",
+//		Override:     ferricstore.Bool(true), // replace the old address
 //	})
 type ValuePutOptions struct {
 	// PartitionKey is the partition of the Flows that use the value.
@@ -790,9 +795,10 @@ type ReadOptions struct {
 // is needed.
 //
 //	events, err := client.History(ctx, ferricstore.HistoryOptions{
-//		ID:     "order-1042",
-//		Event:  "retry", // only the failed attempts
-//		Values: ferricstore.Bool(true), // with the error of each
+//		ID:           "order-1042",
+//		PartitionKey: "tenant-a",
+//		Event:        "retry",                // only the failed attempts
+//		Values:       ferricstore.Bool(true), // with the error of each
 //	})
 type HistoryOptions struct {
 	// ID is the name of the Flow.

@@ -250,6 +250,7 @@ func (c *Client) appendNamedCounts(args *[]any, values map[string]any, refs map[
 //	// no worker claims.
 //	_, err := client.Signal(ctx, ferricstore.SignalOptions{
 //		ID:             "order-1042",
+//		PartitionKey:   "tenant-a", // as it was created
 //		Signal:         "paid",
 //		IdempotencyKey: "evt_81",
 //		IfStates:       []string{"awaiting_payment"},

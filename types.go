@@ -8,7 +8,7 @@ package ferricstore
 // [Client.Get] brings only its reference. Fields without a Go name, such as the
 // number of attempts, are in Raw.
 //
-//	record, err := client.Get(ctx, "order-1042", "", nil)
+//	record, err := client.Get(ctx, "order-1042", "tenant-a", nil)
 //	if err != nil {
 //		return err
 //	}
@@ -186,15 +186,15 @@ type ClaimedItem struct {
 	Attributes map[string]any
 }
 
-// FencedItem names one Flow of [Client.TransitionMany] or [Client.CancelMany],
-// which also work on Flows that nobody holds.
+// FencedItem names one Flow of [Client.TransitionMany] or [Client.CancelMany].
 type FencedItem struct {
 	// ID is the name of the Flow.
 	ID string
 	// FencingToken is the current number from a claim or from [Client.Get]. It
 	// is 0 before the first claim.
 	FencingToken int64
-	// LeaseToken is needed only for a Flow that a worker holds.
+	// LeaseToken is the token of the claim. [Client.TransitionMany] needs it,
+	// and [Client.CancelMany] does not use it.
 	LeaseToken string
 	// PartitionKey is the group of the Flow. Leave it empty when the batch
 	// names one partition for all.

@@ -18,8 +18,10 @@ import (
 //	_, err = client.CompleteMany(ctx, ferricstore.CompleteManyOptions{Items: jobs, Result: "sent"})
 //
 // One lease that ran out refuses every Flow of its partition: none of them is
-// completed. To complete the others and learn which one was refused, use
-// [Client.CompleteAndClaim]. An empty list of items does nothing.
+// completed. If the options name no common PartitionKey, the error then is a
+// decoding error that does not give the reason. To complete the others and
+// learn which one was refused, use [Client.CompleteAndClaim]. An empty list of
+// items does nothing.
 func (c *Client) CompleteMany(ctx context.Context, opt CompleteManyOptions) ([]FlowRecord, error) {
 	if len(opt.Items) == 0 {
 		return nil, nil
@@ -57,17 +59,23 @@ func (c *Client) CompleteMany(ctx context.Context, opt CompleteManyOptions) ([]F
 	return recordsOrNil(value, c.codec, len(opt.Items))
 }
 
-// TransitionMany moves a batch of Flows to another state in one request, for
-// example to release orders that were on hold. It returns nil and no error when
-// all were moved. One Flow in another state refuses every Flow of its
-// partition.
+// TransitionMany moves a batch of claimed Flows to another state in one
+// request, where the next workers take them. It returns nil and no error when
+// all were moved. One stale lease refuses every Flow of its partition.
 //
+//	packed := make([]ferricstore.FencedItem, 0, len(jobs))
+//	for _, job := range jobs {
+//		packed = append(packed, ferricstore.FencedItem{
+//			ID: job.ID, LeaseToken: job.LeaseToken, FencingToken: job.FencingToken,
+//			PartitionKey: job.PartitionKey,
+//		})
+//	}
 //	_, err := client.TransitionMany(ctx, ferricstore.TransitionManyOptions{
-//		PartitionKey: "tenant-a",
-//		FromState:    "on_hold",
-//		ToState:      "queued",
-//		Items:        []ferricstore.FencedItem{{ID: "order-7"}, {ID: "order-8"}},
+//		FromState: "running", ToState: "packed", Items: packed,
 //	})
+//
+// Every item needs a lease token. To move Flows that wait and that nobody
+// holds, call [Client.Transition] for each.
 func (c *Client) TransitionMany(ctx context.Context, opt TransitionManyOptions) ([]FlowRecord, error) {
 	if len(opt.Items) == 0 {
 		return nil, nil
@@ -220,9 +228,10 @@ func (c *Client) CancelMany(ctx context.Context, opt CancelManyOptions) ([]FlowR
 }
 
 // RunStepsMany writes Flows that are already done: it creates them, takes each
-// through its steps and completes it, in one request. No worker sees them. Use
-// it to load finished work with its history from another system, or to measure
-// a server.
+// through its steps and completes it, in one request. No worker sees them. If
+// one id is taken, nothing is written and the error does not say which. Use it
+// to load finished work with its history from another system, or to measure a
+// server.
 //
 //	err := client.RunStepsMany(ctx, ferricstore.RunStepsManyOptions{
 //		Type:         "etl",

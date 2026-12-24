@@ -5,8 +5,9 @@ import "context"
 // GovernanceLedgerOptions says which entries [Client.GovernanceLedger] reads.
 //
 //	entries, err := client.GovernanceLedger(ctx, "order-1042", ferricstore.GovernanceLedgerOptions{
-//		Rev:   ferricstore.Bool(true), // the newest first
-//		Limit: ferricstore.Int(20),
+//		PartitionKey: "tenant-a",
+//		Rev:          ferricstore.Bool(true), // the newest first
+//		Limit:        ferricstore.Int(20),
 //	})
 type GovernanceLedgerOptions struct {
 	// PartitionKey is the partition of the Flow.
@@ -123,7 +124,9 @@ func (c *Client) AttributeValues(ctx context.Context, flowType, attribute string
 // reserved, confirmed and refused, with the time and the reason of each. Use it
 // when somebody asks why a payment was made, or was not.
 //
-//	entries, err := client.GovernanceLedger(ctx, "order-1042", ferricstore.GovernanceLedgerOptions{})
+//	entries, err := client.GovernanceLedger(ctx, "order-1042", ferricstore.GovernanceLedgerOptions{
+//		PartitionKey: "tenant-a",
+//	})
 //	if err != nil {
 //		return err
 //	}

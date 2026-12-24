@@ -42,7 +42,7 @@ func (c *Client) ValuePut(ctx context.Context, value any, opt ValuePutOptions) (
 // is set is refused unless Override is true.
 //
 //	_, err := client.PutValue(ctx, "address", "12 Elm St", ferricstore.ValuePutOptions{
-//		OwnerFlowID: "order-1042",
+//		OwnerFlowID: "order-1042", PartitionKey: "tenant-a",
 //	})
 func (c *Client) PutValue(ctx context.Context, name string, value any, opt ValuePutOptions) (any, error) {
 	if err := validateFlowMutationText("flow value name", name); err != nil {

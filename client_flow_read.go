@@ -300,7 +300,7 @@ func (c *Client) Stuck(ctx context.Context, flowType string, partitionKey string
 // text and arrives as []byte, numbers too. A Flow that does not exist has an
 // empty history.
 //
-//	events, err := client.History(ctx, ferricstore.HistoryOptions{ID: "order-1042"})
+//	events, err := client.History(ctx, ferricstore.HistoryOptions{ID: "order-1042", PartitionKey: "tenant-a"})
 //	if err != nil {
 //		return err
 //	}
