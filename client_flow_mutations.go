@@ -7,12 +7,20 @@ import "context"
 // of 30: a short lease finds a crash quickly, and long work still finishes. The
 // workers of this package do not do it for you.
 //
-//	ticker := time.NewTicker(10 * time.Second)
-//	defer ticker.Stop()
+//	ctx, stop := context.WithCancel(ctx)
+//	defer stop() // the work is done
 //	go func() {
-//		for range ticker.C {
+//		ticker := time.NewTicker(10 * time.Second)
+//		defer ticker.Stop()
+//		for {
+//			select {
+//			case <-ctx.Done():
+//				return
+//			case <-ticker.C:
+//			}
 //			if _, err := client.ExtendLease(ctx, job.ID, job.LeaseToken, job.FencingToken, 30_000, job.PartitionKey); err != nil {
-//				return // the lease is lost: stop the work
+//				stop() // the lease may be lost: end the work that uses ctx
+//				return
 //			}
 //		}
 //	}()
