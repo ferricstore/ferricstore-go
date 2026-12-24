@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Document the whole SDK. Every exported item has a comment that says what it is
+  for, and every function and options type shows an example. The package page has
+  an overview and runnable examples, and the README is now a front page for the
+  guides in `docs/`. Tests refuse an exported item without a comment, a link that
+  leads nowhere, and an example that does not compile; the integration tests run
+  the examples against a server. No change in behaviour.
+
 ## 0.20.0 - 2026-12-24
 
 - Format `(*FlowQueryError).Error()` to surface diagnostic message (falling
