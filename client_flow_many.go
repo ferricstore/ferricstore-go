@@ -4,6 +4,24 @@ import (
 	"context"
 )
 
+// CompleteMany finishes a batch of claimed Flows in one request. All get the
+// same Result; for a result of their own, call [Client.Complete] for each. It
+// returns nil and no error when all were completed.
+//
+//	jobs, err := client.ClaimJobs(ctx, ferricstore.ClaimDueOptions{
+//		Type: "email", Worker: "mailer-1", Limit: 100,
+//	})
+//	if err != nil {
+//		return err
+//	}
+//	// Send the e-mails here, then:
+//	_, err = client.CompleteMany(ctx, ferricstore.CompleteManyOptions{Items: jobs, Result: "sent"})
+//
+// One lease that ran out refuses every Flow of its partition: none of them is
+// completed. If the options name no common PartitionKey, the error then is a
+// decoding error that does not give the reason. To complete the others and
+// learn which one was refused, use [Client.CompleteAndClaim]. An empty list of
+// items does nothing.
 func (c *Client) CompleteMany(ctx context.Context, opt CompleteManyOptions) ([]FlowRecord, error) {
 	if len(opt.Items) == 0 {
 		return nil, nil
@@ -41,6 +59,23 @@ func (c *Client) CompleteMany(ctx context.Context, opt CompleteManyOptions) ([]F
 	return recordsOrNil(value, c.codec, len(opt.Items))
 }
 
+// TransitionMany moves a batch of claimed Flows to another state in one
+// request, where the next workers take them. It returns nil and no error when
+// all were moved. One stale lease refuses every Flow of its partition.
+//
+//	packed := make([]ferricstore.FencedItem, 0, len(jobs))
+//	for _, job := range jobs {
+//		packed = append(packed, ferricstore.FencedItem{
+//			ID: job.ID, LeaseToken: job.LeaseToken, FencingToken: job.FencingToken,
+//			PartitionKey: job.PartitionKey,
+//		})
+//	}
+//	_, err := client.TransitionMany(ctx, ferricstore.TransitionManyOptions{
+//		FromState: "running", ToState: "packed", Items: packed,
+//	})
+//
+// Every item needs a lease token. To move Flows that wait and that nobody
+// holds, call [Client.Transition] for each.
 func (c *Client) TransitionMany(ctx context.Context, opt TransitionManyOptions) ([]FlowRecord, error) {
 	if len(opt.Items) == 0 {
 		return nil, nil
@@ -74,6 +109,14 @@ func (c *Client) TransitionMany(ctx context.Context, opt TransitionManyOptions) 
 	return recordsOrNil(value, c.codec, len(opt.Items))
 }
 
+// RetryMany puts a batch of claimed Flows back for another attempt, like
+// [Client.Retry] for each. Use it when the service that all of them need is
+// down.
+//
+//	_, err := client.RetryMany(ctx, ferricstore.RetryManyOptions{
+//		Items: jobs,
+//		Error: "the payment service is down",
+//	})
 func (c *Client) RetryMany(ctx context.Context, opt RetryManyOptions) ([]FlowRecord, error) {
 	if len(opt.Items) == 0 {
 		return nil, nil
@@ -106,6 +149,13 @@ func (c *Client) RetryMany(ctx context.Context, opt RetryManyOptions) ([]FlowRec
 	return recordsOrNil(value, c.codec, len(opt.Items))
 }
 
+// FailMany ends a batch of claimed Flows as failed, like [Client.Fail] for
+// each.
+//
+//	_, err := client.FailMany(ctx, ferricstore.FailManyOptions{
+//		Items: jobs,
+//		Error: "the campaign was withdrawn",
+//	})
 func (c *Client) FailMany(ctx context.Context, opt FailManyOptions) ([]FlowRecord, error) {
 	if len(opt.Items) == 0 {
 		return nil, nil
@@ -139,6 +189,14 @@ func (c *Client) FailMany(ctx context.Context, opt FailManyOptions) ([]FlowRecor
 	return recordsOrNil(value, c.codec, len(opt.Items))
 }
 
+// CancelMany ends a batch of waiting Flows that nobody wants any more, like
+// [Client.Cancel] for each.
+//
+//	_, err := client.CancelMany(ctx, ferricstore.CancelManyOptions{
+//		PartitionKey: "tenant-a",
+//		Items:        []ferricstore.FencedItem{{ID: "promo-1"}, {ID: "promo-2"}},
+//		Reason:       "the sale is over",
+//	})
 func (c *Client) CancelMany(ctx context.Context, opt CancelManyOptions) ([]FlowRecord, error) {
 	if len(opt.Items) == 0 {
 		return nil, nil
@@ -169,6 +227,19 @@ func (c *Client) CancelMany(ctx context.Context, opt CancelManyOptions) ([]FlowR
 	return recordsOrNil(value, c.codec, len(opt.Items))
 }
 
+// RunStepsMany writes Flows that are already done: it creates them, takes each
+// through its steps and completes it, in one request. No worker sees them. If
+// one id is taken, nothing is written and the error does not say which. Use it
+// to load finished work with its history from another system, or to measure a
+// server.
+//
+//	err := client.RunStepsMany(ctx, ferricstore.RunStepsManyOptions{
+//		Type:         "etl",
+//		Worker:       "importer",
+//		States:       []string{"extract", "load"},
+//		PartitionKey: "2025",
+//		Items:        []ferricstore.RunStepsItem{{ID: "etl-2025-01-01"}, {ID: "etl-2025-01-02"}},
+//	})
 func (c *Client) RunStepsMany(ctx context.Context, opt RunStepsManyOptions) error {
 	if len(opt.Items) == 0 {
 		return nil

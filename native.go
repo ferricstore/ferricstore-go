@@ -80,6 +80,11 @@ const (
 
 type nativeCompactOKCount int
 
+// NativeExecutor sends commands over one connection with FerricStore's binary
+// protocol. [NewClient] makes one for you; build it yourself when a wrapper or
+// a second [Client] should share the connection. It is safe for many
+// goroutines, runs their commands side by side, and connects again after a
+// failure.
 type NativeExecutor struct {
 	opts NativeOptions
 
@@ -147,10 +152,29 @@ type nativeConnectedTransport struct {
 	contract       nativeHelloContract
 }
 
+// NativeError is a command the server refused, over the native protocol. Get it
+// with [errors.As] to tell an expected refusal from a broken connection:
+//
+//	_, err := client.Command(ctx, "INCR", "order:1001")
+//	var refused ferricstore.NativeError
+//	if errors.As(err, &refused) {
+//		slog.Warn("the server refused the command", "status", refused.Status, "reason", refused.Error())
+//	}
+//
+// The same failure over HTTP is an [HTTPError]. Errors with a special meaning,
+// such as a full budget, have their own types or helper functions in this
+// package; try those first.
 type NativeError struct {
+	// Status is the protocol status: 1 an error of the command itself, 2 not
+	// signed in, 3 no permission, 4 the server is busy, 5 another node must be
+	// asked, 6 a request the server could not read.
 	Status uint16
-	Kind   string
-	Value  any
+	// Kind is the status of a failed item inside a pipeline, such as "error";
+	// it is empty for a single command.
+	Kind string
+	// Value is what the server sent with the status: its message as bytes, or a
+	// map with fields such as "code" and "message".
+	Value any
 
 	// Keep NativeError non-comparable: Value can hold maps and slices, and a
 	// nominally comparable error value can otherwise make errors.Is panic.
@@ -162,6 +186,7 @@ var (
 	errNativeGoAway                = errors.New("ferricstore native connection is draining after GOAWAY")
 )
 
+// Error returns the message of the server, or the status when there is none.
 func (e NativeError) Error() string {
 	if message := nativeErrorMessage(e.Value); message != "" {
 		return message
@@ -172,12 +197,33 @@ func (e NativeError) Error() string {
 	return fmt.Sprintf("ferricstore native error status %d", e.Status)
 }
 
+// NewNativeExecutor returns an executor for the server at addr, "host:port"
+// with 6388 as the default port, or 6389 with [WithNativeTLS]. Use it when you
+// want to put something of your own between client and connection; otherwise
+// [NewClient] is shorter. It connects with the first command.
+//
+//	executor := ferricstore.NewNativeExecutor("127.0.0.1:6388",
+//		ferricstore.WithNativeClientName("billing-api"))
+//	orders := ferricstore.NewClientWithExecutor(executor,
+//		ferricstore.WithCodec(ferricstore.JSONCodec{}))
+//	files := ferricstore.NewClientWithExecutor(executor) // the same connection, raw bytes
+//	defer executor.Close()
+//	_, _ = orders, files
 func NewNativeExecutor(addr string, opts ...NativeOption) *NativeExecutor {
 	options := defaultNativeOptions(addr, false)
 	applyNativeOptions(&options, opts...)
 	return newNativeExecutor(options)
 }
 
+// NewNativeExecutorFromURL is [NewNativeExecutor] for a ferric:// or ferrics://
+// URL, with the rules of [NewClientFromURL]. Options override what the URL
+// says.
+//
+//	executor, err := ferricstore.NewNativeExecutorFromURL("ferric://127.0.0.1:6388?timeout=5s")
+//	if err != nil {
+//		return err
+//	}
+//	defer executor.Close()
 func NewNativeExecutorFromURL(rawurl string, opts ...NativeOption) (*NativeExecutor, error) {
 	parsed, err := parseFerricURL(rawurl)
 	if err != nil {
@@ -213,10 +259,22 @@ func newNativeExecutor(options NativeOptions) *NativeExecutor {
 	}
 }
 
+// Do sends one command and returns its reply without the codec. It connects
+// when needed. Use [Client.Command] unless you hold only the executor.
+//
+//	executor := ferricstore.NewNativeExecutor("127.0.0.1:6388")
+//	defer executor.Close()
+//
+//	reply, err := executor.Do(ctx, "PING")
+//
+// When the server answers that it is busy or that another node must be asked,
+// and says that repeating is safe, Do repeats the command once.
 func (e *NativeExecutor) Do(ctx context.Context, args ...any) (any, error) {
 	return e.command(ctx, args...)
 }
 
+// Close closes the connection for good; commands that wait for a reply fail,
+// and so does every later one.
 func (e *NativeExecutor) Close() error {
 	e.mu.Lock()
 	if e.isClosed {
@@ -231,6 +289,8 @@ func (e *NativeExecutor) Close() error {
 	return err
 }
 
+// DroppedEvents counts the server events thrown away because the buffer of
+// 4,096 events was full.
 func (e *NativeExecutor) DroppedEvents() uint64 {
 	if e == nil {
 		return 0
@@ -304,6 +364,18 @@ func (e *NativeExecutor) doNativeCommandOnLane(ctx context.Context, command nati
 	return e.doNativeCommand(ctx, command)
 }
 
+// Pipeline sends many commands together and returns their replies in the same
+// order, which saves a round trip for each. It is not atomic: other clients can
+// run commands in between, and one failure does not stop the rest. See
+// [Client.Pipeline], which most programs use.
+//
+//	executor := ferricstore.NewNativeExecutor("127.0.0.1:6388")
+//	defer executor.Close()
+//
+//	replies, err := executor.Pipeline(ctx, [][]any{
+//		{"SET", "order:1001", "paid"},
+//		{"GET", "order:1001"},
+//	})
 func (e *NativeExecutor) Pipeline(ctx context.Context, commands [][]any) ([]any, error) {
 	return e.pipelineOnLane(ctx, commands, nativeAutoLaneID)
 }

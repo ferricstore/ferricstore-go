@@ -15,16 +15,44 @@ const (
 	defaultBufferedMaxBytes    = 16 * 1024 * 1024
 )
 
-// ErrBufferedCapacity reports that admitting a command would exceed a
-// BufferedExecutor command-count or retained-byte limit.
+// ErrBufferedCapacity means a [BufferedExecutor] is full: call Flush, or raise
+// its limits. The command was not queued.
 var ErrBufferedCapacity = errors.New("ferricstore buffered executor capacity exceeded")
 
-// BufferedOptions bounds the commands and retained data waiting for Flush.
+// BufferedOptions limits what a [BufferedExecutor] holds between two flushes.
+//
+//	importer := ferricstore.NewBufferedExecutorWithOptions(client, ferricstore.BufferedOptions{
+//		MaxCommands: 500,
+//		MaxBytes:    4 << 20, // 4 MiB
+//	})
+//	defer importer.Flush(ctx)
 type BufferedOptions struct {
+	// MaxCommands is how many commands may wait for Flush. The default is
+	// 4,096, also for a value below 1.
 	MaxCommands int
-	MaxBytes    int
+	// MaxBytes is how many bytes of keys and values may wait for Flush. The
+	// default is 16 MiB, also for a value below 1.
+	MaxBytes int
 }
 
+// BufferedExecutor collects commands in memory and sends them together when you
+// call Flush, for an import that knows itself when a batch is complete. For a
+// server with many concurrent callers use [AutoBatchExecutor], which sends by
+// itself.
+//
+// Nothing is stored before Flush, and a crash loses the queue. Do answers
+// "QUEUED", so methods that need a real reply fail with
+// [ErrTypedReplyBuffered]; methods that return only an error, such as
+// [KeyValueStore.Set], work:
+//
+//	buffer := ferricstore.NewBufferedExecutor(client)
+//	importer := ferricstore.NewClientWithExecutor(buffer)
+//	for id, status := range map[string]string{"1001": "paid", "1002": "open"} {
+//		if err := importer.KV().Set(ctx, "order:"+id, status); err != nil {
+//			return err
+//		}
+//	}
+//	_, err := buffer.Flush(ctx)
 type BufferedExecutor struct {
 	mu          sync.Mutex
 	flushMu     contextMutex
@@ -38,24 +66,58 @@ type BufferedExecutor struct {
 	sent        atomic.Int64
 	maxDepth    atomic.Int64
 
-	// Deprecated: use Stats for race-free concurrent reads. These fields are
-	// retained for source compatibility and are updated under the queue lock.
-	Flushes      int64
+	// Flushes counts the flushes so far.
+	//
+	// Deprecated: use [BufferedExecutor.Stats], which is safe while other
+	// goroutines work.
+	Flushes int64
+	// CommandsSent counts the commands sent so far.
+	//
+	// Deprecated: use [BufferedExecutor.Stats], which is safe while other
+	// goroutines work.
 	CommandsSent int64
-	MaxDepth     int64
+	// MaxDepth is the longest the queue has been.
+	//
+	// Deprecated: use [BufferedExecutor.Stats], which is safe while other
+	// goroutines work.
+	MaxDepth int64
 }
 
+// BufferedStats is a snapshot of how a [BufferedExecutor] is used, to choose
+// its limits.
 type BufferedStats struct {
-	Flushes      int64
+	// Flushes counts the flushes that sent at least one command.
+	Flushes int64
+	// CommandsSent counts the commands sent in all flushes together.
 	CommandsSent int64
-	MaxDepth     int64
+	// MaxDepth is the largest number of commands that waited at the same time.
+	MaxDepth int64
 }
 
+// BufferedFlushError says that a flush failed and hands back its commands,
+// which are no longer in the queue. After a broken connection some of them may
+// have run, so repeat only commands that may run twice, such as SET.
+//
+//	buffer := ferricstore.NewBufferedExecutor(client)
+//	_, _ = buffer.Do(ctx, "SET", "order:1001", "paid")
+//
+//	_, err := buffer.Flush(ctx)
+//	var failed *ferricstore.BufferedFlushError
+//	if errors.As(err, &failed) {
+//		for _, command := range failed.Commands {
+//			slog.Warn("not confirmed", "command", command[0], "key", command[1])
+//		}
+//	}
 type BufferedFlushError struct {
-	Err      error
+	// Err is why the flush failed. For commands that failed one by one it is a
+	// [PipelineError].
+	Err error
+	// Commands holds every command of this flush, in order, each with its name
+	// first.
 	Commands [][]any
 }
 
+// Error returns the text of Err.
 func (e *BufferedFlushError) Error() string {
 	if e == nil {
 		return ""
@@ -63,6 +125,7 @@ func (e *BufferedFlushError) Error() string {
 	return fmt.Sprintf("ferricstore buffered flush failed for %d commands: %v", len(e.Commands), e.Err)
 }
 
+// Unwrap returns Err, for [errors.Is] and [errors.As].
 func (e *BufferedFlushError) Unwrap() error {
 	if e == nil {
 		return nil
@@ -70,17 +133,29 @@ func (e *BufferedFlushError) Unwrap() error {
 	return e.Err
 }
 
-// NewBufferedExecutor queues commands until Flush. Typed status helpers such as
-// KV.Set may be queued through a Client backed by BufferedExecutor. Typed
-// helpers that require an immediate reply fail with ErrTypedReplyBuffered
-// before enqueue; use Client.Command and match the command with its Flush
-// result when queueing those operations deliberately.
+// NewBufferedExecutor returns a queue in front of client with room for 4,096
+// commands and 16 MiB. Give it to [NewClientWithExecutor] to queue through the
+// usual methods, or call Do yourself:
+//
+//	buffer := ferricstore.NewBufferedExecutor(client)
+//	for _, id := range []string{"1001", "1002"} {
+//		if _, err := buffer.Do(ctx, "INCR", "views:"+id); err != nil {
+//			return err
+//		}
+//	}
+//	replies, err := buffer.Flush(ctx) // []any{int64(1), int64(1)}
 func NewBufferedExecutor(client *Client) *BufferedExecutor {
 	return NewBufferedExecutorWithOptions(client, BufferedOptions{})
 }
 
-// NewBufferedExecutorWithOptions creates a manually flushed executor with
-// bounded retained memory. Non-positive limits select the bounded defaults.
+// NewBufferedExecutorWithOptions is [NewBufferedExecutor] with your own limits.
+// Use it to send smaller batches, or to hold more than 4,096 commands.
+//
+//	buffer := ferricstore.NewBufferedExecutorWithOptions(client, ferricstore.BufferedOptions{MaxCommands: 200})
+//	_, err := buffer.Do(ctx, "SET", "order:1001", "paid")
+//	if errors.Is(err, ferricstore.ErrBufferedCapacity) {
+//		_, err = buffer.Flush(ctx)
+//	}
 func NewBufferedExecutorWithOptions(client *Client, opt BufferedOptions) *BufferedExecutor {
 	if opt.MaxCommands <= 0 {
 		opt.MaxCommands = defaultBufferedMaxCommands
@@ -96,6 +171,14 @@ func NewBufferedExecutorWithOptions(client *Client, opt BufferedOptions) *Buffer
 	}
 }
 
+// Do adds one command to the queue and returns "QUEUED". A full queue is
+// [ErrBufferedCapacity], and then the command is not in it.
+//
+//	buffer := ferricstore.NewBufferedExecutor(client)
+//	if _, err := buffer.Do(ctx, "LPUSH", "mail:out", "receipt-1001"); err != nil {
+//		return err
+//	}
+//	_, err := buffer.Flush(ctx)
 func (e *BufferedExecutor) Do(ctx context.Context, args ...any) (any, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -154,6 +237,19 @@ func (e *BufferedExecutor) doTypedWithState(
 	return value, err == nil, err
 }
 
+// Flush sends everything in the queue as one pipeline and returns the replies
+// in the order of the commands. An empty queue gives nil and no error. The
+// queue is empty afterwards also when the flush fails: a [BufferedFlushError]
+// then holds the commands.
+//
+//	buffer := ferricstore.NewBufferedExecutor(client)
+//	_, _ = buffer.Do(ctx, "SET", "order:1001", "paid")
+//	_, _ = buffer.Do(ctx, "GET", "order:1001")
+//	replies, err := buffer.Flush(ctx)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Printf("%s\n", replies[1]) // paid
 func (e *BufferedExecutor) Flush(ctx context.Context) ([]any, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -197,6 +293,8 @@ func (e *BufferedExecutor) Flush(ctx context.Context) ([]any, error) {
 	return values, nil
 }
 
+// Stats returns the counters of this queue; it is safe while other goroutines
+// use it.
 func (e *BufferedExecutor) Stats() BufferedStats {
 	if e == nil {
 		return BufferedStats{}

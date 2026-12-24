@@ -19,6 +19,20 @@ func routeIdentity(route RoutingRoute) topologyRouteIdentity {
 	return topologyRouteIdentity{endpointKey: key, laneID: route.LaneID}
 }
 
+// Pipeline sends each command to the node that owns its key and returns the
+// replies in the order of the commands. Commands for different nodes run at the
+// same time, so their order between nodes is not fixed. Failures come back as a
+// [PipelineError].
+//
+//	cluster, err := ferricstore.NewTopologyNativeExecutor([]string{"ferric://node-1:6388"})
+//	if err != nil {
+//		return err
+//	}
+//	defer cluster.Close()
+//	replies, err := cluster.Pipeline(ctx, [][]any{
+//		{"GET", "order:1001"},
+//		{"GET", "order:1002"},
+//	})
 func (e *TopologyNativeExecutor) Pipeline(ctx context.Context, commands [][]any) ([]any, error) {
 	results, err := e.pipelineDetailed(ctx, commands)
 	if err != nil {

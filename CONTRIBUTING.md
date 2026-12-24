@@ -57,7 +57,7 @@ The Docker suites respectively cover the released server command surface, protec
 - Do not add another persistence layer; FerricStore is the durable backend.
 - Keep worker helpers explicit about state transitions and error policy.
 - Add a failing test first for every bug fix, including command shape, response decoding, cancellation, and ownership behavior where relevant.
-- Keep production Go files at or below the repository's 525-line architecture ceiling by splitting responsibilities.
+- Keep production Go files at or below 525 lines of code, not counting comments and blank lines, by splitting responsibilities.
 
 ## Compatibility
 

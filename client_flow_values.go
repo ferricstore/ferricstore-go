@@ -5,6 +5,21 @@ import (
 	"fmt"
 )
 
+// ValuePut stores a value for Flows and returns a map with its "ref". Without
+// an owner it is a shared value: store a large input once, and let a thousand
+// Flows refer to it. With OwnerFlowID and Name it is a named value of that
+// Flow.
+//
+//	stored, err := client.ValuePut(ctx, "books 10, pens 2", ferricstore.ValuePutOptions{PartitionKey: "shop"})
+//	if err != nil {
+//		return err
+//	}
+//	ref := string(stored.(map[string]any)["ref"].([]byte))
+//	_, err = client.CreateMany(ctx, ferricstore.CreateManyOptions{
+//		Type: "reprice", PartitionKey: "shop",
+//		ValueRefs: map[string]string{"prices": ref}, // stored once for both
+//		Items:     []ferricstore.CreateItem{{ID: "store-1"}, {ID: "store-2"}},
+//	})
 func (c *Client) ValuePut(ctx context.Context, value any, opt ValuePutOptions) (any, error) {
 	if err := validateValuePutOptions(opt); err != nil {
 		return nil, err
@@ -22,6 +37,13 @@ func (c *Client) ValuePut(ctx context.Context, value any, opt ValuePutOptions) (
 	return c.typedReply(ctx, args...)
 }
 
+// PutValue stores a named value of a Flow: [Client.ValuePut] with the name as
+// an argument. opt.OwnerFlowID is needed. A different value under a name that
+// is set is refused unless Override is true.
+//
+//	_, err := client.PutValue(ctx, "address", "12 Elm St", ferricstore.ValuePutOptions{
+//		OwnerFlowID: "order-1042", PartitionKey: "tenant-a",
+//	})
 func (c *Client) PutValue(ctx context.Context, name string, value any, opt ValuePutOptions) (any, error) {
 	if err := validateFlowMutationText("flow value name", name); err != nil {
 		return nil, err
@@ -30,6 +52,20 @@ func (c *Client) PutValue(ctx context.Context, name string, value any, opt Value
 	return c.ValuePut(ctx, value, opt)
 }
 
+// ValueMGet reads stored values by their references, in the order asked. The
+// references come from [Client.ValuePut], from FlowRecord.PayloadRef and
+// ValueRefs, and from "result_ref" and "error_ref" in FlowRecord.Raw.
+//
+// A reference that is gone gives nil. A value over maxBytes, or over 65,536
+// bytes when maxBytes is nil, gives a map with "value_size" instead: ask again
+// with that size.
+//
+//	limit := int64(16 << 20)
+//	values, err := client.ValueMGet(ctx, []string{record.PayloadRef}, &limit)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(values[0])
 func (c *Client) ValueMGet(ctx context.Context, refs []string, maxBytes *int64) ([]any, error) {
 	if len(refs) == 0 {
 		return nil, nil

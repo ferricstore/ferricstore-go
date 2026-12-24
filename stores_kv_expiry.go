@@ -5,12 +5,21 @@ import (
 	"errors"
 )
 
-// ExpireOptions conditionally applies an expiration. The conditions are
-// mutually exclusive and match the server's NX, XX, GT, and LT options.
+// ExpireOptions sets a condition for changing a time to live. Set at most one
+// field.
+//
+//	// Extend the session, but never shorten one that lasts longer.
+//	changed, err := client.KV().ExpireWithOptions(ctx, "session:42", 1_800, ferricstore.ExpireOptions{GT: true})
 type ExpireOptions struct {
+	// NX changes only a key that has no time to live yet.
 	NX bool
+	// XX changes only a key that has a time to live already.
 	XX bool
+	// GT changes only when the key would live longer than now. A key that never
+	// expires stays as it is.
 	GT bool
+	// LT changes only when the key would live shorter than now. A key that
+	// never expires counts as living longest.
 	LT bool
 }
 
@@ -32,8 +41,12 @@ func (opt ExpireOptions) condition() (string, error) {
 	}
 }
 
-// ExpireWithOptions sets a relative expiration in seconds, optionally subject
-// to an NX, XX, GT, or LT condition.
+// ExpireWithOptions is [KeyValueStore.Expire] under a condition. It returns
+// false when the condition did not hold or the key is missing.
+//
+//	// The first login starts the trial; later ones do not extend it.
+//	_, _ = client.KV().SetNX(ctx, "trial:user-7", "1")
+//	started, err := client.KV().ExpireWithOptions(ctx, "trial:user-7", 14*24*3600, ferricstore.ExpireOptions{NX: true})
 func (s *KeyValueStore) ExpireWithOptions(
 	ctx context.Context,
 	key string,
@@ -43,8 +56,9 @@ func (s *KeyValueStore) ExpireWithOptions(
 	return s.expireWithOptions(ctx, "EXPIRE", key, seconds, opt)
 }
 
-// PExpireWithOptions sets a relative expiration in milliseconds, optionally
-// subject to an NX, XX, GT, or LT condition.
+// PExpireWithOptions is [KeyValueStore.ExpireWithOptions] in milliseconds.
+//
+//	changed, err := client.KV().PExpireWithOptions(ctx, "typing:chat-5:mira", 1_500, ferricstore.ExpireOptions{XX: true})
 func (s *KeyValueStore) PExpireWithOptions(
 	ctx context.Context,
 	key string,
@@ -54,8 +68,11 @@ func (s *KeyValueStore) PExpireWithOptions(
 	return s.expireWithOptions(ctx, "PEXPIRE", key, milliseconds, opt)
 }
 
-// ExpireAtWithOptions sets an absolute expiration in Unix seconds, optionally
-// subject to an NX, XX, GT, or LT condition.
+// ExpireAtWithOptions is [KeyValueStore.ExpireAt] under a condition; the time
+// is in seconds since 1970.
+//
+//	end := time.Now().Add(time.Hour).Unix()
+//	shortened, err := client.KV().ExpireAtWithOptions(ctx, "offer:12", end, ferricstore.ExpireOptions{LT: true})
 func (s *KeyValueStore) ExpireAtWithOptions(
 	ctx context.Context,
 	key string,
@@ -65,8 +82,12 @@ func (s *KeyValueStore) ExpireAtWithOptions(
 	return s.expireWithOptions(ctx, "EXPIREAT", key, unixSeconds, opt)
 }
 
-// PExpireAtWithOptions sets an absolute expiration in Unix milliseconds,
-// optionally subject to an NX, XX, GT, or LT condition.
+// PExpireAtWithOptions is [KeyValueStore.PExpireAt] under a condition; the time
+// is in milliseconds since 1970.
+//
+//	end := time.Now().Add(time.Hour).UnixMilli()
+//	// LT: only if that is sooner than the end the offer has now
+//	shortened, err := client.KV().PExpireAtWithOptions(ctx, "offer:12", end, ferricstore.ExpireOptions{LT: true})
 func (s *KeyValueStore) PExpireAtWithOptions(
 	ctx context.Context,
 	key string,

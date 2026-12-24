@@ -8,14 +8,48 @@ import (
 	"strings"
 )
 
+// InstallPolicy is another name for [Client.SetPolicy].
+//
+//	_, err := client.InstallPolicy(ctx, "email", ferricstore.PolicyOptions{
+//		Retry: &ferricstore.RetryPolicy{MaxRetries: 8},
+//	})
 func (c *Client) InstallPolicy(ctx context.Context, flowType string, opt PolicyOptions) (PolicySnapshot, error) {
 	return c.SetPolicy(ctx, flowType, opt)
 }
 
+// InstallRetryPolicy sets only how a type is retried: retry for all of it, and
+// states for single states. nil leaves that part as it is.
+//
+//	_, err := client.InstallRetryPolicy(ctx, "payment",
+//		&ferricstore.RetryPolicy{MaxRetries: 5, BaseMS: 2_000},
+//		map[string]ferricstore.RetryPolicy{
+//			"refund": {MaxRetries: 20, ExhaustedTo: "needs_help"},
+//		})
 func (c *Client) InstallRetryPolicy(ctx context.Context, flowType string, retry *RetryPolicy, states map[string]RetryPolicy) (PolicySnapshot, error) {
 	return c.SetPolicy(ctx, flowType, PolicyOptions{Retry: retry, States: states})
 }
 
+// SetPolicy says how all Flows of a type behave: their retries, their time
+// limits, which states run in order and what can be searched. Call it once,
+// when you deploy. What the options leave out stays as it is, unless Replace is
+// true.
+//
+//	policy, err := client.SetPolicy(ctx, "payment", ferricstore.PolicyOptions{
+//		Retry: &ferricstore.RetryPolicy{
+//			MaxRetries:  5,
+//			BaseMS:      2_000,
+//			MaxMS:       60_000,
+//			ExhaustedTo: "needs_help", // a person looks at it instead of losing it
+//		},
+//	})
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println("policy generation", policy.Generation)
+//
+// It returns the policy as it now is. With ExpectedGeneration, a policy that
+// somebody else changed gives an error that matches [ErrStalePolicyGeneration]:
+// read it again with [Client.PolicyGet] and decide.
 func (c *Client) SetPolicy(ctx context.Context, flowType string, opt PolicyOptions) (PolicySnapshot, error) {
 	opt = canonicalizePolicyMetadataKeys(opt)
 	if err := validatePolicyOptions(flowType, opt); err != nil {
@@ -254,6 +288,15 @@ func validateAppliedPolicyInteger(values map[string]any, field string, expected 
 	return nil
 }
 
+// PolicyGet reads the policy of a type, or of one state of it, with the
+// defaults filled in. An empty state means the whole type. A type without a
+// policy has Generation 0.
+//
+//	policy, err := client.PolicyGet(ctx, "payment", "")
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(policy.Generation, policy.Retry["max_retries"])
 func (c *Client) PolicyGet(ctx context.Context, flowType, state string) (PolicySnapshot, error) {
 	if err := validatePublicFlowType("flow type", flowType); err != nil {
 		return PolicySnapshot{}, err
@@ -267,6 +310,19 @@ func (c *Client) PolicyGet(ctx context.Context, flowType, state string) (PolicyS
 	return decodePolicySnapshot(value, flowType, state)
 }
 
+// RetentionCleanup removes ended Flows whose retention is over, and ends Flows
+// that are older than their MaxActiveMS. The server does both by itself: use
+// this in tests, or to free space now. It returns counts under "flows",
+// "history", "values" and "active_timeouts", and "more?" when there is more to
+// do.
+//
+//	removed, err := client.RetentionCleanup(ctx, ferricstore.RetentionCleanupOptions{
+//		Limit: ferricstore.Int(1_000),
+//	})
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(removed["flows"], "Flows removed")
 func (c *Client) RetentionCleanup(ctx context.Context, opt RetentionCleanupOptions) (map[string]any, error) {
 	if err := validateRetentionCleanup(opt); err != nil {
 		return nil, err

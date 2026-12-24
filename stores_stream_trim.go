@@ -6,14 +6,27 @@ import (
 	"fmt"
 )
 
-// StreamTrimOptions selects the MAXLEN or MINID strategy used by XTRIM.
+// StreamTrimOptions says what [StreamStore.TrimWithOptions] keeps. Set exactly
+// one of MaxLen and MinID.
+//
+//	newest := int64(10_000)
+//	removed, err := client.Stream().TrimWithOptions(ctx, "events:orders", ferricstore.StreamTrimOptions{MaxLen: &newest})
 type StreamTrimOptions struct {
-	MaxLen      *int64
-	MinID       string
+	// MaxLen keeps this many entries, the newest ones; 0 removes all.
+	MaxLen *int64
+	// MinID removes the entries with a smaller ID, which means those older than
+	// a time.
+	MinID string
+	// Approximate allows the server to keep some more entries. Today the server
+	// trims exactly either way.
 	Approximate bool
 }
 
-// TrimWithOptions trims a stream by maximum length or minimum entry ID.
+// TrimWithOptions removes old entries and returns how many. Call it from time
+// to time when the producers do not trim.
+//
+//	monthAgo := strconv.FormatInt(time.Now().AddDate(0, -1, 0).UnixMilli(), 10)
+//	removed, err := client.Stream().TrimWithOptions(ctx, "events:orders", ferricstore.StreamTrimOptions{MinID: monthAgo})
 func (s *StreamStore) TrimWithOptions(
 	ctx context.Context,
 	key string,

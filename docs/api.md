@@ -1,17 +1,27 @@
-# API Docs
+# The API reference
 
-Go API docs are generated from exported package comments and can be viewed locally:
+What every function, option and field does, with an example for each function. Read it on
+[pkg.go.dev](https://pkg.go.dev/github.com/ferricstore/ferricstore-go), or on your own
+machine, for the version your program uses and without a network:
 
 ```bash
-mise exec -- go doc github.com/ferricstore/ferricstore-go
-mise exec -- go doc github.com/ferricstore/ferricstore-go.Client
-mise exec -- go doc github.com/ferricstore/ferricstore-go.Workflow
+go doc github.com/ferricstore/ferricstore-go                  # the overview
+go doc github.com/ferricstore/ferricstore-go.Client.Create    # one method
+go doc github.com/ferricstore/ferricstore-go.CreateOptions    # a type with its fields
+go doc -all github.com/ferricstore/ferricstore-go | less      # everything
 ```
 
-After the first tagged release, public docs are available through pkg.go.dev:
+Your editor shows the same text when you point at a name.
 
-```text
-https://pkg.go.dev/github.com/ferricstore/ferricstore-go
-```
+Where to begin:
 
-Keep exported types and methods named clearly. Add comments when a type is not self-explanatory or when the command behavior is easy to misuse.
+| For | Look at |
+|---|---|
+| connecting | `NewClient`, `NewClientFromURL`, `NativeOptions`, `HTTPOption` |
+| jobs of one step | `QueueClient`, `Queue`, `WorkerOptions`, `QueueWorkerHandle` |
+| work of several steps | `WorkflowClient`, `Workflow`, `WorkflowContext`, `Outcome` |
+| single Flow commands | `Client.Create`, `Client.ClaimDue`, `Client.Complete` and the options of each |
+| key-value data | `Client.KV`, `Client.Hash` and the other stores |
+| any other command | `Client.Command` |
+
+A method that has `Many` in its name does the same for a list in one request.

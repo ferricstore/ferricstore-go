@@ -80,7 +80,7 @@ func TestReleaseInstructionsUseGuardedWorkflowInsteadOfManualTagPush(t *testing.
 }
 
 func TestDurableStepDocsDistinguishClientAndServerTime(t *testing.T) {
-	contents, err := os.ReadFile("README.md")
+	contents, err := os.ReadFile("docs/workflows.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,13 +97,12 @@ func TestDurableStepDocsDistinguishClientAndServerTime(t *testing.T) {
 }
 
 func TestDurableStepDocsCoverVersionMigrationAndWorkerRecovery(t *testing.T) {
-	contents, err := os.ReadFile("README.md")
+	contents, err := os.ReadFile("docs/workflows.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	docs := strings.Join(strings.Fields(string(contents)), " ")
 	for _, text := range []string{
-		"Go SDK 0.20.0 requires FerricStore 0.11.4",
 		"The step name is a stable replay identity",
 		"External providers still need a stable idempotency key",
 		"A waiting workflow does not occupy a worker",
@@ -112,6 +111,19 @@ func TestDurableStepDocsCoverVersionMigrationAndWorkerRecovery(t *testing.T) {
 	} {
 		if !strings.Contains(docs, text) {
 			t.Errorf("durable-step documentation is missing %q", text)
+		}
+	}
+}
+
+func TestDocsNameTheMinimumServerVersion(t *testing.T) {
+	for _, path := range []string{"README.md", "docs/configuration.md"} {
+		contents, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		docs := strings.Join(strings.Fields(string(contents)), " ")
+		if !strings.Contains(docs, "Go SDK "+SDKVersion+" requires FerricStore "+MinimumServerVersion) {
+			t.Errorf("%s does not say which FerricStore this SDK requires", path)
 		}
 	}
 }

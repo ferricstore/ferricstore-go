@@ -9,8 +9,9 @@ import (
 	"strings"
 )
 
-// ErrNil reports a valid protocol null where a scalar result was requested.
-// Callers can use errors.Is to distinguish absence from a legitimate zero.
+// ErrNil means that there is no such thing where a number or a time was asked
+// for, such as the rank of a member that is not in the set. Test for it with
+// [errors.Is], so that you can tell "missing" from 0.
 var ErrNil = errors.New("ferricstore: nil response")
 
 var (

@@ -5,6 +5,27 @@ import (
 	"fmt"
 )
 
+// FetchOrCompute reads a cached value, and when it is missing lets exactly one
+// caller compute it while the others wait for the result. It stops a popular
+// page that just expired from being rendered a hundred times at once.
+//
+//	cached, err := client.FetchOrCompute(ctx, "page:home", 30_000, "")
+//	if err != nil {
+//		return err
+//	}
+//	page := cached.Value
+//	if cached.Status == "compute" {
+//		page = "<html>...</html>" // the slow part
+//		if _, err := client.FetchOrComputeResult(ctx, "page:home", cached.OwnershipToken, page, 30_000); err != nil {
+//			return err
+//		}
+//	}
+//
+// ttlMS, in milliseconds and above 0, is how long the value is kept. hint is a
+// text of your choice that comes back to the caller who has to compute. That
+// caller must finish with [Client.FetchOrComputeResult] or
+// [Client.FetchOrComputeError], because the others wait for it. Needs the
+// FerricStore (Elixir) server.
 func (c *Client) FetchOrCompute(ctx context.Context, key string, ttlMS int64, hint string) (FetchOrComputeResult, error) {
 	if err := validateNativeTTLMSV080("FETCH_OR_COMPUTE", ttlMS, false); err != nil {
 		return FetchOrComputeResult{}, err
@@ -58,8 +79,16 @@ func fetchOrComputeMiss(items []any) (FetchOrComputeResult, error) {
 	}, nil
 }
 
-// FetchOrComputeResult publishes a computed value using the ownership token
-// returned in the corresponding compute response.
+// FetchOrComputeResult stores the value that [Client.FetchOrCompute] asked for
+// and hands it to every waiting caller. ownershipToken is the one from that
+// result; a wrong or old token is an error. ttlMS is how long to keep the
+// value, in milliseconds and above 0.
+//
+//	work, err := client.FetchOrCompute(ctx, "rates:eur", 60_000, "")
+//	if err != nil || work.Status == "hit" {
+//		return err
+//	}
+//	_, err = client.FetchOrComputeResult(ctx, "rates:eur", work.OwnershipToken, "1.0843", 60_000)
 func (c *Client) FetchOrComputeResult(ctx context.Context, key string, ownershipToken, value any, ttlMS int64) (bool, error) {
 	if err := validateNativeTTLMSV080("FETCH_OR_COMPUTE_RESULT", ttlMS, true); err != nil {
 		return false, err
@@ -77,8 +106,14 @@ func (c *Client) FetchOrComputeResult(ctx context.Context, key string, ownership
 	return responseOK(response, err)
 }
 
-// FetchOrComputeError publishes a compute failure using the ownership token
-// returned in the corresponding compute response.
+// FetchOrComputeError says that computing the value failed, so that the waiting
+// callers get an error with this message instead of waiting on.
+//
+//	work, err := client.FetchOrCompute(ctx, "rates:eur", 60_000, "")
+//	if err != nil || work.Status == "hit" {
+//		return err
+//	}
+//	_, err = client.FetchOrComputeError(ctx, "rates:eur", work.OwnershipToken, "the bank does not answer")
 func (c *Client) FetchOrComputeError(ctx context.Context, key string, ownershipToken any, message string) (bool, error) {
 	token, err := fetchOrComputeToken(ownershipToken)
 	if err != nil {

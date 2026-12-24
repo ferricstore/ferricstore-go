@@ -6,6 +6,30 @@ import (
 	"fmt"
 )
 
+// Get reads one Flow: where it is, who holds it and what is stored with it. It
+// returns nil and no error when there is none. A Flow that was created in a
+// named partition is found only with that partitionKey; values names the named
+// values to bring along.
+//
+//	order, err := client.Get(ctx, "order-1042", "tenant-a", []string{"address"})
+//	if err != nil {
+//		return err
+//	}
+//	if order == nil {
+//		return errors.New("no such order")
+//	}
+//	fmt.Println(order.State, order.Values["address"])
+//
+// The payload and the result do not come with it, only their references. Read
+// them with [Client.ValueMGet]:
+//
+//	if ref, ok := record.Raw["result_ref"].([]byte); ok {
+//		results, err := client.ValueMGet(ctx, []string{string(ref)}, nil)
+//		if err != nil {
+//			return err
+//		}
+//		fmt.Println(results[0])
+//	}
 func (c *Client) Get(ctx context.Context, id string, partitionKey string, values []string) (*FlowRecord, error) {
 	if err := validateFlowGet(id, values); err != nil {
 		return nil, err
@@ -34,10 +58,18 @@ func (c *Client) recordOrGet(ctx context.Context, record *FlowRecord, err error,
 	return record, nil
 }
 
-// List runs a bounded FQL1 FLOW.QUERY for runs of flowType in opt.PartitionKey
-// (defaulting to state "queued" when opt.State is empty and opt.TerminalOnly is
-// not set; ordered by updated_at_ms, limit 1..100, default 100). Rejects
-// IncludeCold and ConsistentProjection.
+// List returns Flows of one type in one partition, by default those in the
+// state "queued", ordered by their last change. Use it for a page of a
+// dashboard. It returns at most 100; for more, page through [Client.FlowQuery].
+//
+//	waiting, err := client.List(ctx, "order", ferricstore.ReadOptions{
+//		PartitionKey: "tenant-a",
+//		State:        "awaiting_payment",
+//		Count:        ferricstore.Int(20),
+//	})
+//
+// opt.PartitionKey is needed. The type "any" and the state "any" need an
+// attribute to search by. IncludeCold and ConsistentProjection are refused.
 func (c *Client) List(ctx context.Context, flowType string, opt ReadOptions) ([]FlowRecord, error) {
 	query, params, err := buildFlowListQuery(flowType, opt)
 	if err != nil {
@@ -46,11 +78,15 @@ func (c *Client) List(ctx context.Context, flowType string, opt ReadOptions) ([]
 	return c.executeFlowRecordQuery(ctx, query, params, flowQueryReadLimit(opt.Count))
 }
 
-// Search runs a bounded FQL1 FLOW.QUERY matching runs in opt.PartitionKey by
-// opt.Attributes and/or opt.StateMeta (requiring at least one metadata
-// predicate, plus a concrete opt.Type when opt.StateMeta is set; ordered by
-// updated_at_ms, limit 1..100, default 100). Rejects IncludeCold and
-// ConsistentProjection.
+// Search returns the Flows of one partition that have the given attributes or
+// state facts, ordered by their last change, at most 100. The policy of the
+// type must name them in IndexedAttributes or IndexedStateMeta.
+//
+//	orders, err := client.Search(ctx, ferricstore.SearchOptions{
+//		Type:         "order",
+//		PartitionKey: "tenant-a",
+//		Attributes:   map[string]any{"region": "eu"},
+//	})
 func (c *Client) Search(ctx context.Context, opt SearchOptions) ([]FlowRecord, error) {
 	query, params, err := buildFlowSearchQuery(opt)
 	if err != nil {
@@ -59,6 +95,17 @@ func (c *Client) Search(ctx context.Context, opt SearchOptions) ([]FlowRecord, e
 	return c.executeFlowRecordQuery(ctx, query, params, flowQueryReadLimit(opt.Count))
 }
 
+// Exists says whether a type has any Flow in one state, "queued" unless
+// opt.State says otherwise. An empty partition looks at Flows that were created
+// without one.
+//
+//	busy, err := client.Exists(ctx, "import", ferricstore.ReadOptions{State: "running"})
+//	if err != nil {
+//		return err
+//	}
+//	if busy {
+//		return errors.New("an import is running already")
+//	}
 func (c *Client) Exists(ctx context.Context, flowType string, opt ReadOptions) (bool, error) {
 	opt.Count = nil
 	stats, err := c.Stats(ctx, flowType, opt)
@@ -72,10 +119,15 @@ func (c *Client) Exists(ctx context.Context, flowType string, opt ReadOptions) (
 	return count > 0, nil
 }
 
-// Terminals runs a bounded FQL1 FLOW.QUERY listing terminal runs (completed,
-// failed, or cancelled) for a concrete flowType in opt.PartitionKey (ordered by
-// updated_at_ms, limit 1..100, default 100). Rejects attribute predicates,
-// IncludeCold, and ConsistentProjection.
+// Terminals returns Flows of one type that have ended, ordered by their last
+// change, at most 100. opt.State limits it to "completed", "failed" or
+// "cancelled".
+//
+//	dayAgo := now.Add(-24 * time.Hour).UnixMilli()
+//	ended, err := client.Terminals(ctx, "order", ferricstore.ReadOptions{
+//		PartitionKey: "tenant-a",
+//		FromMS:       &dayAgo,
+//	})
 func (c *Client) Terminals(ctx context.Context, flowType string, opt ReadOptions) ([]FlowRecord, error) {
 	query, params, err := buildFlowTerminalQuery(flowType, opt)
 	if err != nil {
@@ -84,9 +136,19 @@ func (c *Client) Terminals(ctx context.Context, flowType string, opt ReadOptions
 	return c.executeFlowRecordQuery(ctx, query, params, flowQueryReadLimit(opt.Count))
 }
 
-// Failures runs a bounded FQL1 FLOW.QUERY listing runs in state "failed" for
-// flowType in opt.PartitionKey (ordered by updated_at_ms, limit 1..100, default
-// 100). Rejects IncludeCold and ConsistentProjection.
+// Failures returns the failed Flows of one type, ordered by their last change,
+// at most 100. Use it for the list a person works through in the morning.
+//
+//	failed, err := client.Failures(ctx, "payment", ferricstore.ReadOptions{
+//		PartitionKey: "tenant-a",
+//		Rev:          ferricstore.Bool(true), // the latest first
+//	})
+//	if err != nil {
+//		return err
+//	}
+//	for _, flow := range failed {
+//		fmt.Println(flow.ID, string(flow.Raw["error_ref"].([]byte)))
+//	}
 func (c *Client) Failures(ctx context.Context, flowType string, opt ReadOptions) ([]FlowRecord, error) {
 	query, params, err := buildFlowFailureQuery(flowType, opt)
 	if err != nil {
@@ -95,10 +157,12 @@ func (c *Client) Failures(ctx context.Context, flowType string, opt ReadOptions)
 	return c.executeFlowRecordQuery(ctx, query, params, flowQueryReadLimit(opt.Count))
 }
 
-// ByParent runs a bounded FQL1 FLOW.QUERY listing child runs with
-// parent_flow_id = parentFlowID in opt.PartitionKey (ordered by updated_at_ms,
-// limit 1..100, default 100). Rejects attribute predicates, TerminalOnly,
-// IncludeCold, and ConsistentProjection.
+// ByParent returns the children of one Flow, at most 100. Use it to see how far
+// they are; to read their results use [Client.ChildResults].
+//
+//	parcels, err := client.ByParent(ctx, "order-1042", ferricstore.ReadOptions{PartitionKey: "tenant-a"})
+//
+// Attributes and TerminalOnly are refused here.
 func (c *Client) ByParent(ctx context.Context, parentFlowID string, opt ReadOptions) ([]FlowRecord, error) {
 	query, params, err := buildFlowLineageQuery("parent_flow_id", parentFlowID, opt)
 	if err != nil {
@@ -107,10 +171,12 @@ func (c *Client) ByParent(ctx context.Context, parentFlowID string, opt ReadOpti
 	return c.executeFlowRecordQuery(ctx, query, params, flowQueryReadLimit(opt.Count))
 }
 
-// ByRoot runs a bounded FQL1 FLOW.QUERY listing descendant runs with
-// root_flow_id = rootFlowID in opt.PartitionKey (ordered by updated_at_ms,
-// limit 1..100, default 100). Rejects attribute predicates, TerminalOnly,
-// IncludeCold, and ConsistentProjection.
+// ByRoot returns a whole family: the Flow at the top, its children and theirs,
+// at most 100.
+//
+//	family, err := client.ByRoot(ctx, "order-1042", ferricstore.ReadOptions{PartitionKey: "tenant-a"})
+//
+// Attributes and TerminalOnly are refused here.
 func (c *Client) ByRoot(ctx context.Context, rootFlowID string, opt ReadOptions) ([]FlowRecord, error) {
 	query, params, err := buildFlowLineageQuery("root_flow_id", rootFlowID, opt)
 	if err != nil {
@@ -119,10 +185,12 @@ func (c *Client) ByRoot(ctx context.Context, rootFlowID string, opt ReadOptions)
 	return c.executeFlowRecordQuery(ctx, query, params, flowQueryReadLimit(opt.Count))
 }
 
-// ByCorrelation runs a bounded FQL1 FLOW.QUERY listing runs with
-// correlation_id = correlationID in opt.PartitionKey (ordered by updated_at_ms,
-// limit 1..100, default 100). Rejects attribute predicates, TerminalOnly,
-// IncludeCold, and ConsistentProjection.
+// ByCorrelation returns the Flows that were created with one CorrelationID, at
+// most 100. Use it to follow a request through all the work it started.
+//
+//	flows, err := client.ByCorrelation(ctx, "req-77", ferricstore.ReadOptions{PartitionKey: "tenant-a"})
+//
+// Attributes and TerminalOnly are refused here.
 func (c *Client) ByCorrelation(ctx context.Context, correlationID string, opt ReadOptions) ([]FlowRecord, error) {
 	query, params, err := buildFlowLineageQuery("correlation_id", correlationID, opt)
 	if err != nil {
@@ -172,6 +240,20 @@ func appendReadOptions(args *[]any, opt ReadOptions) {
 	appendAttributes(args, opt.Attributes, nil, nil)
 }
 
+// Info counts the Flows of a type: "queued", "running", "completed", "failed",
+// "cancelled", and "inflight" for those that are held. It is the quick look at
+// a queue. States of your own are in none of these; count them with
+// [Client.CountByState].
+//
+//	info, err := client.Info(ctx, "email", "", nil, nil)
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(info["queued"], "waiting,", info["failed"], "failed")
+//
+// An empty partitionKey counts the Flows that were created without one.
+// includeCold and consistentProjection are for FerricStore and may be nil; see
+// [ReadOptions].
 func (c *Client) Info(ctx context.Context, flowType, partitionKey string, includeCold, consistentProjection *bool) (map[string]any, error) {
 	if err := validatePublicFlowType("flow type", flowType); err != nil {
 		return nil, err
@@ -187,10 +269,21 @@ func (c *Client) Info(ctx context.Context, flowType, partitionKey string, includ
 	return nativeMap(value)
 }
 
-// Stuck runs a bounded FQL1 FLOW.QUERY listing "running" runs of a concrete
-// flowType in partitionKey whose lease_deadline_ms is at or before
-// now - olderThanMS (ordered by lease_deadline_ms ASC, limit 1..100, default
-// 100). When now is nil, samples the client process wall clock.
+// Stuck returns the running Flows of a type whose lease ran out at least
+// olderThanMS milliseconds ago, the longest first, at most 100. If there are
+// any, no worker claims this type any more, because a claim would have taken
+// them.
+//
+//	overdue, err := client.Stuck(ctx, "video", "tenant-a", nil, ferricstore.Int64(60_000), nil)
+//	if err != nil {
+//		return err
+//	}
+//	if len(overdue) > 0 {
+//		slog.Error("no worker takes the videos", "flows", len(overdue))
+//	}
+//
+// count nil means 100, olderThanMS nil means 0, and now nil means the clock of
+// this process.
 func (c *Client) Stuck(ctx context.Context, flowType string, partitionKey string, count *int, olderThanMS, now *int64) ([]FlowRecord, error) {
 	query, params, err := buildFlowStuckQuery(flowType, partitionKey, count, olderThanMS, now)
 	if err != nil {
@@ -199,11 +292,23 @@ func (c *Client) Stuck(ctx context.Context, flowType string, partitionKey string
 	return c.executeFlowRecordQuery(ctx, query, params, flowQueryReadLimit(count))
 }
 
-// History executes FLOW.HISTORY to return durable lifecycle events for opt.ID
-// (defaulting opt.Count to 100 when 0), with optional partition, event-ID,
-// timestamp, version, event-kind, worker, value-hydration, and payload-size
-// filters. Use History rather than the legacy FlowHistory telemetry wrapper on
-// FerricStore and ferricstore2 / embedded nodes.
+// History returns what happened to one Flow: every claim, move, retry and
+// signal, the oldest first. Use it to answer "why did this order take four
+// hours?", and to find the event for [Client.Rewind] or [Client.Fork].
+//
+// Each item is a list of the event id and a map of its fields. Every field is
+// text and arrives as []byte, numbers too. A Flow that does not exist has an
+// empty history.
+//
+//	events, err := client.History(ctx, ferricstore.HistoryOptions{ID: "order-1042", PartitionKey: "tenant-a"})
+//	if err != nil {
+//		return err
+//	}
+//	for _, event := range events {
+//		pair := event.([]any)
+//		fields := pair[1].(map[string]any)
+//		fmt.Printf("%s %s %s\n", pair[0], fields["event"], fields["state"])
+//	}
 func (c *Client) History(ctx context.Context, opt HistoryOptions) ([]any, error) {
 	if err := validateFlowHistory(opt); err != nil {
 		return nil, err

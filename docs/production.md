@@ -1,0 +1,245 @@
+# Production
+
+What to decide before real work depends on it: how a worker survives a restart of
+the server and a deploy of its own, how long a lease is, what happens when a step
+runs twice, and what to watch. Read it when your first worker runs on your laptop
+and is about to run somewhere else.
+
+A worker service that works with both servers:
+
+```go
+package main
+
+import (
+	"cmp"
+	"context"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	ferricstore "github.com/ferricstore/ferricstore-go"
+)
+
+func sendMail(ctx context.Context, job ferricstore.FlowRecord) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second) // well below the lease
+	defer cancel()
+	slog.InfoContext(ctx, "sending", "job", job.ID)
+	return nil
+}
+
+func main() {
+	client, err := ferricstore.NewClientFromURL(
+		cmp.Or(os.Getenv("FERRICSTORE_URL"), "ferric://127.0.0.1:6388"))
+	if err != nil {
+		slog.Error("FERRICSTORE_URL makes no sense", "error", err)
+		os.Exit(1)
+	}
+	defer func() { _ = client.Close() }()
+
+	host, _ := os.Hostname() // the worker's name in the history
+	worker := ferricstore.NewQueueClient(client).Queue("production-mail").
+		Worker(host, sendMail, ferricstore.WorkerOptions{Concurrency: 16, BatchSize: 16, LeaseMS: 60_000})
+
+	stopping, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+	for {
+		// Not the signal's context: what was claimed is also finished.
+		result, err := worker.RunOnce(context.Background())
+		pause := time.Duration(0)
+		switch {
+		case err != nil:
+			slog.Error("claiming or settling failed", "error", err)
+			pause = 5 * time.Second
+		case result.Claimed == 0:
+			pause = time.Second
+		default:
+			slog.Info("batch done", "completed", result.Completed, "retried", result.Retried)
+		}
+		select {
+		case <-stopping.Done():
+			return
+		case <-time.After(pause):
+		}
+	}
+}
+```
+
+It goes on after an error of the server, which `RunForever` and `Start` do not:
+those return the first one, for a supervisor that starts the program again. Either
+way is fine; choose one.
+
+Run workers as programs of their own, next to the web server and not inside its
+request handlers. The web server only creates Flows. Both agree on the names of
+types and states, and on the codec.
+
+## Leases
+
+A lease is how long a worker may hold a Flow before another one takes it. Too
+short, and slow work is done twice. Too long, and the work of a crashed worker
+waits.
+
+The time starts with the claim, for the whole batch. So with 32 jobs in a batch, 16
+at a time, and a handler that takes 10 seconds, the last job ends 20 seconds after
+the claim. Keep twice that as `LeaseMS`, and `BatchSize` no larger than
+`Concurrency` when handlers are slow.
+
+The Go workers do not extend a lease while a handler runs. For work that takes
+minutes, keep a short lease and extend it yourself, so that a crash is noticed soon:
+
+```go
+encode := func(ctx context.Context, job ferricstore.FlowRecord) error {
+	ctx, giveUp := context.WithCancel(ctx)
+	defer giveUp()
+	go func() {
+		every := time.NewTicker(10 * time.Second) // a third of the lease
+		defer every.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-every.C:
+			}
+			_, err := client.ExtendLease(ctx, job.ID, job.LeaseToken, job.FencingToken, 30_000, job.PartitionKey)
+			if err != nil && strings.Contains(err.Error(), "stale flow lease") {
+				giveUp() // another worker has it now: stop the work
+				return
+			}
+		}
+	}()
+	_, err := encodeVideo(ctx, job.Payload)
+	return err
+}
+films := queue.Worker("encoder-1", encode, ferricstore.WorkerOptions{Concurrency: 2, BatchSize: 2})
+if _, err := films.RunForever(ctx, time.Second); err != nil {
+	return err
+}
+```
+
+When a lease did run out, the slow worker's answer is refused with
+`ERR stale flow lease`. Nothing is wrong with the Flow: somebody else has it.
+
+## Shutting down
+
+A deploy stops your workers in the middle of their work. What they hold should not
+wait for its leases, and should not lose a try. There are three ways.
+
+**Drain**, with `ferricstore2` 0.2.11 or newer, gives back what is not finished:
+
+```go
+stopping, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+defer stop()
+
+// Not the signal's context: a drain needs its handlers to go on.
+running := worker.Start(context.Background(), time.Second)
+<-stopping.Done()
+result, err := running.Drain(ferricstore.DrainOptions{Timeout: 25 * time.Second, Reason: "deploy"})
+if err != nil {
+	return err
+}
+slog.Info("stopped", "completed", result.Completed, "handed back", result.Released)
+```
+
+1. No more Flows are claimed.
+2. Claimed Flows whose handler has not started go back at once, and other workers
+   can take them.
+3. Running handlers may finish, until `Timeout` is over. The default of 25 seconds
+   is below the 30 that Kubernetes and most cloud machines give.
+4. What still runs then has its context cancelled and goes back too. Whatever such
+   a handler returns is ignored.
+
+A Flow that went back has not used up a try. A policy allows it 100 times in a row
+(`MaxReleases`); one more counts as a retry.
+
+**Finish the batch**, with any server: the program at the top of this page. It
+claims nothing new after the signal, and ends when the last handler does. Give the
+machine more time than your slowest batch.
+
+**Stop** cancels the context of the running handlers and does not wait for their
+work. What they held comes back when its leases end. Use it when stopping quickly
+matters more than a few seconds of delay.
+
+A handler can also give a single Flow back, because this machine cannot do it now:
+
+```go
+transcribe := func(ctx context.Context, job ferricstore.FlowRecord) error {
+	if !strings.HasPrefix(job.PartitionKey, "model:whisper") {
+		later := ferricstore.ReleaseWith("wrong model")
+		later.RunAtMS = time.Now().Add(5 * time.Second).UnixMilli() // not to me again at once
+		return later
+	}
+	return nil
+}
+```
+
+## When a step runs twice
+
+A worker can do the work and die before it says so. The Flow comes back, and the
+work is done again. So give every system outside a key that is the same both times,
+made of the Flow's id and the step:
+
+```go
+receipt, err := chargeCard(ctx, job.ID+":charge")
+if err != nil {
+	return err
+}
+slog.Info("charged once, however often this runs", "receipt", receipt)
+```
+
+Do not put the attempt or the fencing token into that key: those change with every
+try. [Concepts](concepts.md#a-step-can-run-twice) lists the other means: durable
+steps for workflows, and effects for systems that take no key.
+
+The same holds for creating Flows. Use an id that says what the work is, and
+`Idempotent`, so that a request sent twice makes one Flow.
+
+## What to watch
+
+| Watch | Because | How |
+|---|---|---|
+| Flows that wait | they grow when there are too few workers | a count, below |
+| failed Flows | each one is a customer without an answer | [`Client.Failures`](retries.md#failed-flows) |
+| `Retried` of the worker's result | a service you call is in trouble | log it, as above |
+| how long handlers take, next to `LeaseMS` | work is done twice when they come close | measure in the handler |
+| `client.DroppedEvents()` | your program reads messages too slowly | only with Pub/Sub |
+
+```go
+waiting, err := client.FlowQuery(ctx, `
+	FROM runs WHERE partition_key = @tenant AND type = 'order' AND state = 'charge'
+	RETURN COUNT`, map[string]any{"tenant": "tenant-a"})
+if err != nil {
+	return err
+}
+if waiting.Count != nil {
+	slog.Info("waiting to be charged", "orders", *waiting.Count)
+}
+```
+
+**Prometheus.** `ferricstore2` serves `/metrics`, `/health/live` and
+`/health/ready` itself when it is started with `--health-port`. From a FerricStore
+server you get the same text through the client:
+
+```go
+text, err := client.FerricStoreMetricsText(ctx)
+if err != nil {
+	return err
+}
+fmt.Println(text) // answer a scrape with it, as it is
+```
+
+`FerricStoreMetrics` is an older form that puts the numbers in a map and loses some
+of them. It is deprecated.
+
+## Before you go live
+
+- The address and the password come from outside the program, and the connection has
+  [TLS](configuration.md#tls-with-your-own-authority) unless the network is yours alone.
+- `LeaseMS` is well above the slowest handler, or the handler extends it.
+- Every handler has a time limit of its own, below the lease.
+- What a handler does outside has an idempotency key.
+- The [policy](retries.md#the-policy) of each type is installed by the deploy, with
+  a state for a person where one has to look.
+- Workers finish or drain within the time the machine gives them.
+- Somebody hears about failed Flows.
+- You have killed a worker in the middle of its work once, and seen what happens.

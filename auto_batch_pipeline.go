@@ -136,6 +136,12 @@ func (e *AutoBatchExecutor) flushPending(ctx context.Context) error {
 	}
 }
 
+// Pipeline sends the given commands as they are, next to the automatic batches,
+// and returns their replies in order. It has the rules of [Client.Pipeline].
+//
+//	batches := ferricstore.NewAutoBatchExecutor(client, ferricstore.AutoBatchOptions{})
+//	defer batches.Close()
+//	replies, err := batches.Pipeline(ctx, [][]any{{"GET", "order:1001"}, {"GET", "order:1002"}})
 func (e *AutoBatchExecutor) Pipeline(ctx context.Context, commands [][]any) ([]any, error) {
 	results, err := e.pipelineDetailed(ctx, commands)
 	if err != nil {

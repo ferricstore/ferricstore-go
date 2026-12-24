@@ -5,6 +5,25 @@ import (
 	"fmt"
 )
 
+// Pipeline sends many commands together and returns their replies in the same
+// order, which saves a round trip for each. Use it to load or read many keys;
+// for many Flows [Client.CreateMany] and its siblings do more in one command.
+//
+//	replies, err := client.Pipeline(ctx, [][]any{
+//		{"SET", "order:1001", "paid"},
+//		{"SET", "order:1002", "open"},
+//		{"GET", "order:1001"},
+//	})
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Printf("%s\n", replies[2]) // paid
+//
+// It is not atomic: other clients can run commands in between, and one failure
+// does not stop the rest. When commands fail, the error is a [PipelineError]
+// and the slice still holds every reply. Values are not encoded with the codec
+// and must be strings, bytes or numbers. Administration commands such as PING
+// are not allowed in it. An empty pipeline returns nil.
 func (c *Client) Pipeline(ctx context.Context, commands [][]any) ([]any, error) {
 	if err := validatePipelineCommands(commands); err != nil {
 		return nil, err

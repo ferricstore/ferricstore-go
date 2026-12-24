@@ -53,8 +53,14 @@ var httpConnectionAffineCommands = map[string]struct{}{
 	"UNWATCH": {}, "WATCH": {}, "WINDOW_UPDATE": {},
 }
 
-// HTTPCommandDisposition reports whether a command can run through the
-// stateless HTTP gateway or requires a persistent native TCP session.
+// HTTPCommandDisposition says whether a command works over HTTP: "supported",
+// or "native_only" for one that needs a connection of its own, such as
+// SUBSCRIBE or MULTI. Use it when a service can be set up with either kind of
+// address.
+//
+//	if ferricstore.HTTPCommandDisposition("SUBSCRIBE") == "native_only" {
+//		fmt.Println("use a ferric:// address for this")
+//	}
 func HTTPCommandDisposition(name string) string {
 	if _, nativeOnly := httpConnectionAffineCommands[strings.ToUpper(name)]; nativeOnly {
 		return "native_only"

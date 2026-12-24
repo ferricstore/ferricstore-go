@@ -4,6 +4,24 @@ import (
 	"context"
 )
 
+// SpawnChildren starts a group of children for a Flow and parks the parent
+// until they end; the server counts them and moves the parent on. Creating the
+// children and parking the parent is one write: all of it happens, or none. In
+// a workflow handler return [WaitForChildren] instead.
+//
+//	_, err := client.SpawnChildren(ctx, ferricstore.SpawnChildrenOptions{
+//		ID: job.ID, PartitionKey: job.PartitionKey,
+//		LeaseToken: job.LeaseToken, FencingToken: &job.FencingToken,
+//		GroupID: "parcels", WaitState: "packing", Success: "packed", Failure: "needs_help",
+//		Children: []ferricstore.ChildSpec{
+//			{ID: job.ID + ":parcel-1", Type: "parcel", Payload: "3 books"},
+//			{ID: job.ID + ":parcel-2", Type: "parcel", Payload: "1 lamp"},
+//		},
+//	})
+//
+// The parent then goes on in the state "packed", where [Client.ChildResults]
+// reads what the children brought back. Starting the same group with other
+// children gives "ERR flow child group idempotency conflict".
 func (c *Client) SpawnChildren(ctx context.Context, opt SpawnChildrenOptions) (any, error) {
 	opt = normalizeSpawnChildrenOptions(opt)
 	if err := validateSpawnChildrenOptions(opt); err != nil {

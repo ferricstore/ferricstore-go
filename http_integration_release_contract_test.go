@@ -43,10 +43,10 @@ func TestHTTPIntegrationIsRequiredByCIAndRelease(t *testing.T) {
 		}
 	}
 
-	readme := readRepositoryContractFile(t, "README.md")
+	guide := readRepositoryContractFile(t, "docs/development.md")
 	for _, required := range []string{"integration-http-tls.sh", "FERRICSTORE_CA_FILE"} {
-		if !strings.Contains(readme, required) {
-			t.Fatalf("README does not document %q", required)
+		if !strings.Contains(guide, required) {
+			t.Fatalf("docs/development.md does not document %q", required)
 		}
 	}
 }

@@ -5,6 +5,9 @@ import (
 	"strings"
 )
 
+// RequestDelivery returns RequestDeliveryRejected for refusals that are known
+// to change nothing, such as a wrong password or a stale lease, and
+// RequestDeliveryUnknown otherwise.
 func (e NativeError) RequestDelivery() RequestDelivery {
 	switch e.Status {
 	case nativeStatusAuth, nativeStatusNoPerm, nativeStatusBusy, nativeStatusReroute, nativeStatusBadRequest:
@@ -22,6 +25,9 @@ func (e NativeError) RequestDelivery() RequestDelivery {
 	return RequestDeliveryUnknown
 }
 
+// RequestDelivery returns RequestDeliveryNotSent for limits of this client,
+// RequestDeliveryRejected for refusals known to change nothing, and
+// RequestDeliveryUnknown after a timeout or a server failure.
 func (e *HTTPError) RequestDelivery() RequestDelivery {
 	if e == nil {
 		return RequestDeliveryUnknown

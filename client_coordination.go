@@ -6,6 +6,23 @@ import (
 	"fmt"
 )
 
+// CAS replaces the value of key only when it still is expected, so that two
+// writers cannot overwrite each other. Use it for one key; use
+// [Client.Transaction] with [Client.Watch] for several.
+//
+//	swapped, err := client.CAS(ctx, "order:1001:status", "open", "paid", nil)
+//	if err != nil {
+//		return err
+//	}
+//	if !swapped {
+//		return errors.New("somebody else changed the order, read it again")
+//	}
+//
+// It returns false when the value differs and when the key is missing. Both
+// values go through the codec, and the stored bytes must match exactly; with
+// [JSONCodec] a struct whose fields are in another order is a different value.
+// ex sets a time to live in seconds; nil keeps the one the key has. Needs the
+// FerricStore (Elixir) server.
 func (c *Client) CAS(ctx context.Context, key string, expected, value any, ex *int64) (bool, error) {
 	if ex != nil {
 		if err := validateNativeTTLSecondsV080("CAS", *ex); err != nil {
@@ -26,6 +43,20 @@ func (c *Client) CAS(ctx context.Context, key string, expected, value any, ex *i
 	return responseOptionalBool(response, err)
 }
 
+// Lock takes a lock that ends by itself after ttlMS milliseconds, so that only
+// one process does a job at a time. owner names the holder and must be unique,
+// such as a random ID; the same owner may lock again.
+//
+//	owner := "report-worker-7:" + strconv.FormatInt(time.Now().UnixNano(), 36)
+//	if _, err := client.Lock(ctx, "lock:nightly-report", owner, 60_000); err != nil {
+//		return err // another owner holds the lock
+//	}
+//	defer client.Unlock(ctx, "lock:nightly-report", owner)
+//
+// A lock held by somebody else is an error whose text contains "lock is held by
+// another owner", not false. The lock can end while the work still runs: call
+// [Client.ExtendLock] in time, or use a Flow, whose fencing token refuses a
+// late result. Needs the FerricStore (Elixir) server.
 func (c *Client) Lock(ctx context.Context, key, owner string, ttlMS int64) (bool, error) {
 	if err := validateNativeTTLMSV080("LOCK", ttlMS, false); err != nil {
 		return false, err
@@ -34,11 +65,31 @@ func (c *Client) Lock(ctx context.Context, key, owner string, ttlMS int64) (bool
 	return responseOK(response, err)
 }
 
+// Unlock frees a lock that owner holds, and returns 1. When the lock has ended,
+// or belongs to somebody else, it is an error, which tells you that the work
+// was no longer protected.
+//
+//	released, err := client.Unlock(ctx, "lock:nightly-report", "report-worker-7")
+//	if err != nil {
+//		slog.Warn("the lock ended before the report was done", "error", err)
+//	}
+//	_ = released
 func (c *Client) Unlock(ctx context.Context, key, owner string) (int64, error) {
 	response, err := c.typedReply(ctx, "UNLOCK", key, owner)
 	return requiredOneResponse("UNLOCK", response, err)
 }
 
+// ExtendLock gives a lock another ttlMS milliseconds from now, and returns 1.
+// Call it at about a third of the time to live while long work runs. An error
+// means that owner no longer holds the lock: stop the work.
+//
+//	ticker := time.NewTicker(20 * time.Second)
+//	defer ticker.Stop()
+//	for range ticker.C {
+//		if _, err := client.ExtendLock(ctx, "lock:nightly-report", "report-worker-7", 60_000); err != nil {
+//			return fmt.Errorf("lost the lock: %w", err)
+//		}
+//	}
 func (c *Client) ExtendLock(ctx context.Context, key, owner string, ttlMS int64) (int64, error) {
 	if err := validateNativeTTLMSV080("EXTEND", ttlMS, false); err != nil {
 		return 0, err
@@ -47,6 +98,21 @@ func (c *Client) ExtendLock(ctx context.Context, key, owner string, ttlMS int64)
 	return requiredOneResponse("EXTEND", response, err)
 }
 
+// RateLimitAdd counts count events for key and says whether they fit under max
+// in a sliding window of windowMS milliseconds. Use it to protect a login form
+// or an API that allows a number of calls a minute.
+//
+//	result, err := client.RateLimitAdd(ctx, "login:203.0.113.9", 60_000, 5, 1)
+//	if err != nil {
+//		return err
+//	}
+//	if !result.Allowed() {
+//		return fmt.Errorf("too many attempts, try again in %d ms", result.ResetMS)
+//	}
+//
+// Denied events are not counted. All three numbers must be above 0. For work
+// that should wait instead of failing, see [Client.LimitLease]. Needs the
+// FerricStore (Elixir) server.
 func (c *Client) RateLimitAdd(ctx context.Context, key string, windowMS, max, count int64) (RateLimitResult, error) {
 	if err := validateNativeWindowMSV080(windowMS); err != nil {
 		return RateLimitResult{}, err
@@ -126,6 +192,15 @@ func validateRateLimitOutcome(status string, resultCount, remaining, maximum, in
 	return nil
 }
 
+// KeyInfo tells how one key is stored: its type, size, time to live, and
+// whether its value is in memory. Use it to find out why a read is slow or a
+// value is still there. Needs the FerricStore (Elixir) server.
+//
+//	info, err := client.KeyInfo(ctx, "report:2026-12")
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(info.Type, info.ValueSize, info.HotCacheStatus)
 func (c *Client) KeyInfo(ctx context.Context, key string) (KeyInfo, error) {
 	response, err := c.typedReply(ctx, "FERRICSTORE.KEY_INFO", key)
 	if err != nil {

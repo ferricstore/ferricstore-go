@@ -9,39 +9,47 @@ import (
 	"sync"
 )
 
+// How a push subscription can end or fail to start.
 var (
-	// ErrFlowPushUnsupported is returned by OpenPushSubscription when the
-	// server does not advertise flow_push_batch_v1 (ferricstore2 0.2.2 or
-	// newer) or the client is not a single-node native client (NewClient or a
-	// ferric:// URL).
+	// ErrFlowPushUnsupported means that this client or server cannot push. It
+	// needs ferricstore2 0.2.2 or newer and a native client for a single node,
+	// from [NewClient] or a ferric:// URL. Use a [QueueWorker] instead.
 	ErrFlowPushUnsupported = errors.New("ferricstore flow push delivery is unavailable")
-	// ErrFlowPushClosed is returned once the subscription was closed with Close.
+	// ErrFlowPushClosed is what [FlowPushSubscription.Next] returns after
+	// [FlowPushSubscription.Close].
 	ErrFlowPushClosed = errors.New("ferricstore flow push subscription is closed")
-	// ErrFlowPushConnectionLost is returned once the connection that carried
-	// the subscription closed. Open a new subscription to keep receiving jobs.
+	// ErrFlowPushConnectionLost means that the connection of the subscription
+	// broke. Open a new subscription to go on. Jobs that were pushed and not
+	// finished come back when their lease runs out.
 	ErrFlowPushConnectionLost = errors.New("ferricstore flow push subscription ended: its connection closed")
 )
 
-// PushSubscriptionOptions opens a credit-based push subscription (ADR-037).
+// PushSubscriptionOptions says which jobs a push subscription gets, and how
+// many at a time. See [Client.OpenPushSubscription].
+//
+//	options := ferricstore.PushSubscriptionOptions{
+//		Claim:          ferricstore.ClaimDueOptions{Type: "thumbnail", Worker: "gpu-1", LeaseMS: 60_000},
+//		InitialCredits: 200, // jobs that may be under way
+//		MaxBatch:       50,
+//	}
 type PushSubscriptionOptions struct {
-	// Claim describes the jobs to push: Type and Worker are required; State,
-	// PartitionKey or PartitionKeys, LeaseMS, Priority, ReclaimExpired,
-	// ReclaimRatio, IncludeState, IncludeAttributes, PreferPartitions and
-	// PreferWindowMS apply. Batches are at most MaxBatch jobs, so Limit and
-	// BlockMS must stay unset, as must the options a compact claim cannot
-	// carry (States, NowMS, Payload, PayloadMaxBytes, Values, ForkGroup and
-	// ForkArm).
+	// Claim describes the jobs, as for [Client.ClaimJobs]. Type and Worker are
+	// required. State, PartitionKey or PartitionKeys, LeaseMS, Priority,
+	// ReclaimExpired, ReclaimRatio, IncludeState, IncludeAttributes,
+	// PreferPartitions and PreferWindowMS may be set. Leave the others out:
+	// with Limit, BlockMS, States, NowMS, Payload, PayloadMaxBytes, Values,
+	// ForkGroup or ForkArm the subscription is refused.
 	Claim ClaimDueOptions
 	// InitialCredits is how many jobs the server may push before the first
-	// GrantCredits, 0 to 100,000.
+	// [FlowPushSubscription.GrantCredits], 0 to 100,000.
 	InitialCredits int
-	// MaxBatch caps the jobs in one batch, 1 to 10,000.
+	// MaxBatch is the most jobs in one batch, 1 to 10,000.
 	MaxBatch int
 }
 
-// FlowPushSubscription receives leased jobs the server pushes as credits
-// allow. It lives on one connection: when that connection closes, Next
-// returns ErrFlowPushConnectionLost after the batches already received.
+// FlowPushSubscription receives jobs that the server sends as soon as they are
+// due, already claimed for you. It lives on one connection and ends with it.
+// Make one with [Client.OpenPushSubscription].
 type FlowPushSubscription struct {
 	exec     *NativeExecutor
 	conn     net.Conn
@@ -58,9 +66,41 @@ type FlowPushSubscription struct {
 	done    chan struct{}
 }
 
-// OpenPushSubscription subscribes to jobs of opt.Claim.Type. The server leases
-// up to InitialCredits jobs and pushes them in batches; GrantCredits lets it
-// push more. Complete or fail each job as usual.
+// OpenPushSubscription has the server send jobs as they become due, instead of
+// being asked for them. Use it for many short jobs, or when a job must start
+// within milliseconds. For most work a [QueueWorker] is simpler: it also reads
+// payloads, retries, and goes on after a lost connection.
+//
+// You decide how many jobs may be under way: the server sends as many as you
+// gave credits for, and more only after [FlowPushSubscription.GrantCredits].
+//
+//	subscription, err := client.OpenPushSubscription(ctx, ferricstore.PushSubscriptionOptions{
+//		Claim:          ferricstore.ClaimDueOptions{Type: "thumbnail", Worker: "gpu-1", LeaseMS: 60_000},
+//		InitialCredits: 200,
+//		MaxBatch:       50,
+//	})
+//	if err != nil {
+//		return err
+//	}
+//	defer subscription.Close(context.Background())
+//	for {
+//		batch, err := subscription.Next(ctx)
+//		if err != nil {
+//			return err
+//		}
+//		// make the thumbnails here
+//		if _, err := client.CompleteMany(ctx, ferricstore.CompleteManyOptions{Items: batch}); err != nil {
+//			return err
+//		}
+//		if err := subscription.GrantCredits(ctx, len(batch)); err != nil {
+//			return err
+//		}
+//	}
+//
+// The jobs come without payload: read it with [Client.Get] when you need it.
+// Each holds a lease of LeaseMS from the moment it was sent, so do not ask for
+// more than you can finish in that time. It needs ferricstore2 0.2.2 or newer
+// and gives [ErrFlowPushUnsupported] elsewhere.
 func (c *Client) OpenPushSubscription(ctx context.Context, opt PushSubscriptionOptions) (*FlowPushSubscription, error) {
 	if err := validatePushSubscriptionOptions(opt); err != nil {
 		return nil, err
@@ -93,14 +133,31 @@ func validatePushSubscriptionOptions(opt PushSubscriptionOptions) error {
 	return validateClaimDueOptions(claim)
 }
 
-// ID is the subscription's id on its connection.
+// ID returns the number of the subscription on its connection, for logs.
 func (s *FlowPushSubscription) ID() uint64 { return s.id }
 
-// Next returns the next pushed batch. It waits until a batch arrives, the
-// subscription ends, or ctx is done. Batches already received come first; then
-// it returns ErrFlowPushClosed after Close, ErrFlowPushConnectionLost after
-// the connection closed, or the server's error (a NativeError) when the server
-// ended the subscription.
+// Next returns the next batch of jobs, and waits until there is one or ctx is
+// done. Finish each job as usual, with [Client.CompleteMany], [Client.Retry] or
+// [Client.Fail].
+//
+//	subscription, err := client.OpenPushSubscription(ctx, ferricstore.PushSubscriptionOptions{
+//		Claim:          ferricstore.ClaimDueOptions{Type: "thumbnail", Worker: "gpu-1"},
+//		InitialCredits: 10, MaxBatch: 10,
+//	})
+//	if err != nil {
+//		return err
+//	}
+//	batch, err := subscription.Next(ctx)
+//	if errors.Is(err, ferricstore.ErrFlowPushConnectionLost) {
+//		slog.Warn("open a new subscription")
+//	}
+//	for _, job := range batch {
+//		fmt.Println(job.ID)
+//	}
+//
+// Batches that have arrived come first, also after the end. Then the error says
+// why it ended: [ErrFlowPushClosed], [ErrFlowPushConnectionLost], or what the
+// server answered.
 func (s *FlowPushSubscription) Next(ctx context.Context) ([]ClaimedItem, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -133,8 +190,21 @@ func (s *FlowPushSubscription) Next(ctx context.Context) ([]ClaimedItem, error) 
 	}
 }
 
-// GrantCredits lets the server push credits more jobs. The grant is sent
-// without a reply frame.
+// GrantCredits lets the server send that many more jobs. Call it after you have
+// finished a batch, with the size of the batch, and the number of jobs under
+// way stays the same.
+//
+//	subscription, err := client.OpenPushSubscription(ctx, ferricstore.PushSubscriptionOptions{
+//		Claim: ferricstore.ClaimDueOptions{Type: "thumbnail", Worker: "gpu-1"}, MaxBatch: 10,
+//	})
+//	if err != nil {
+//		return err
+//	}
+//	// nothing comes before this, because InitialCredits is 0
+//	err = subscription.GrantCredits(ctx, 10)
+//
+// The server does not answer it: an error that comes later is returned by
+// [FlowPushSubscription.Next].
 func (s *FlowPushSubscription) GrantCredits(ctx context.Context, credits int) error {
 	if credits < 0 || uint64(credits) > math.MaxUint32 {
 		return fmt.Errorf("flow push credits must be between 0 and %d", uint32(math.MaxUint32))
@@ -148,8 +218,18 @@ func (s *FlowPushSubscription) GrantCredits(ctx context.Context, credits int) er
 	return s.exec.sendNoReply(ctx, nativeOpFlowPushCredit, s.laneID, nativeFlowPushCreditBody(s.id, uint32(credits)), s.conn)
 }
 
-// Close unsubscribes. Jobs already leased stay leased until completed or
-// expired; batches the server sends after this are dropped.
+// Close ends the subscription. Jobs you already have stay yours until their
+// lease runs out, so finish them or hand them back with [Client.ReleaseMany].
+// Closing twice is fine.
+//
+//	subscription, err := client.OpenPushSubscription(ctx, ferricstore.PushSubscriptionOptions{
+//		Claim:          ferricstore.ClaimDueOptions{Type: "thumbnail", Worker: "gpu-1"},
+//		InitialCredits: 10, MaxBatch: 10,
+//	})
+//	if err != nil {
+//		return err
+//	}
+//	defer subscription.Close(context.Background()) // ctx may be cancelled by then
 func (s *FlowPushSubscription) Close(ctx context.Context) error {
 	s.mu.Lock()
 	if s.ended {

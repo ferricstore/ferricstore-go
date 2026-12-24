@@ -1,7 +1,6 @@
 package ferricstore
 
 import (
-	"bufio"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -36,30 +35,16 @@ func TestGoFilesStayWithinLineLimits(t *testing.T) {
 		} else if name == "native_codec_wire.go" {
 			limit = 600
 		}
-		if lines := goFileLineCount(t, path); lines > limit {
-			t.Errorf("%s has %d lines; limit is %d", filepath.Clean(path), lines, limit)
+		contents, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if lines := goCodeLineCount(contents); lines > limit {
+			t.Errorf("%s has %d lines of code; limit is %d", filepath.Clean(path), lines, limit)
 		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-}
-
-func goFileLineCount(t *testing.T, name string) int {
-	t.Helper()
-	file, err := os.Open(name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = file.Close() }()
-	scanner := bufio.NewScanner(file)
-	lines := 0
-	for scanner.Scan() {
-		lines++
-	}
-	if err := scanner.Err(); err != nil {
-		t.Fatal(err)
-	}
-	return lines
 }

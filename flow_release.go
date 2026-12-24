@@ -28,43 +28,75 @@ func (e *drainReleaseError) Unwrap() error {
 	return e.cause
 }
 
-// ReleaseOptions hands one leased Flow back.
+// ReleaseOptions hands one claimed Flow back. ID and the two tokens of the
+// claim are needed.
+//
+//	err := client.Release(ctx, ferricstore.ReleaseOptions{
+//		ID: job.ID, LeaseToken: job.LeaseToken, FencingToken: job.FencingToken,
+//		PartitionKey: job.PartitionKey,
+//		Reason:       "account over its rate limit",
+//		RunAtMS:      now.Add(time.Minute).UnixMilli(),
+//	})
 type ReleaseOptions struct {
-	ID           string
-	LeaseToken   string
+	// ID is the name of the claimed Flow.
+	ID string
+	// LeaseToken is the token the claim gave.
+	LeaseToken string
+	// FencingToken is the number the claim gave together with the lease token.
 	FencingToken int64
+	// PartitionKey is the partition of the Flow, as the claim reported it.
 	PartitionKey string
 	// RunAtMS is when the Flow may be claimed again; zero means at once.
 	RunAtMS int64
 	// Reason is kept in the Flow's history: 1 to 64 bytes, or empty for none.
 	Reason string
-	NowMS  int64
+	// NowMS replaces the client's clock, for tests. ferricstore2 ignores it and
+	// uses its own clock.
+	NowMS int64
 }
 
-// ReleaseManyOptions hands several leased Flows back.
+// ReleaseManyOptions hands several claimed Flows back.
+//
+//	released, err := client.ReleaseMany(ctx, ferricstore.ReleaseManyOptions{
+//		Items:       jobs,
+//		Reason:      "shutting down",
+//		Independent: ferricstore.Bool(true),
+//	})
 type ReleaseManyOptions struct {
 	// PartitionKey is the partition of every item; when empty each item needs its own.
 	PartitionKey string
-	Items        []ClaimedItem
-	RunAtMS      int64
-	Reason       string
-	NowMS        int64
+	// Items are the claimed Flows. An empty list sends nothing.
+	Items []ClaimedItem
+	// RunAtMS is when the Flows may be claimed again, in milliseconds since
+	// 1970; zero means at once.
+	RunAtMS int64
+	// Reason is kept in the history of each Flow: 1 to 64 bytes, or empty for
+	// none.
+	Reason string
+	// NowMS replaces the client's clock, for tests. ferricstore2 ignores it and
+	// uses its own clock.
+	NowMS int64
 	// Independent releases each item on its own, so that one whose lease is
 	// gone does not stop the others.
 	Independent *bool
 }
 
-// ReleaseItemsError names the releases a server rejected while it applied the others.
+// ReleaseItemsError names the Flows that the server did not take back, while it
+// took the others. [Client.ReleaseMany] returns it when Independent is true.
 type ReleaseItemsError struct {
+	// Failures are the refused Flows, in the order they were sent.
 	Failures []ReleaseItemFailure
 }
 
-// ReleaseItemFailure is one rejected release.
+// ReleaseItemFailure is one Flow that the server did not take back.
 type ReleaseItemFailure struct {
-	Item    ClaimedItem
+	// Item is the claimed Flow as it was sent.
+	Item ClaimedItem
+	// Message is the answer of the server, such as "ERR stale flow lease".
 	Message string
 }
 
+// Error lists the refused Flows with the reason of each.
 func (e *ReleaseItemsError) Error() string {
 	if e == nil || len(e.Failures) == 0 {
 		return "ferricstore releases were rejected"
@@ -87,6 +119,8 @@ type ReleaseResult struct {
 
 func (ReleaseResult) kind() string { return "release" }
 
+// Error describes the release, so that a [QueueHandler] can return it as its
+// error.
 func (r ReleaseResult) Error() string {
 	if r.Reason == "" {
 		return "ferricstore: handler released the Flow"
@@ -94,15 +128,38 @@ func (r ReleaseResult) Error() string {
 	return "ferricstore: handler released the Flow: " + r.Reason
 }
 
-// ReleaseWith hands the Flow back, from a queue or a workflow handler.
+// ReleaseWith makes a handler hand its Flow back without counting an attempt.
+// Return it when nothing is wrong with the work and only this worker cannot do
+// it now. It works in a [QueueHandler], where it is the error, and in a
+// [WorkflowHandler], where it is the outcome. reason goes into the history, 1
+// to 64 bytes or empty.
+//
+//	mailer := queue.Worker("mailer-1", func(ctx context.Context, job ferricstore.FlowRecord) error {
+//		err := sendEmail(ctx, job.Payload)
+//		if errors.Is(err, os.ErrDeadlineExceeded) {
+//			release := ferricstore.ReleaseWith("mail server is busy")
+//			release.RunAtMS = time.Now().Add(time.Minute).UnixMilli()
+//			return release
+//		}
+//		return err
+//	}, ferricstore.WorkerOptions{})
 func ReleaseWith(reason string) ReleaseResult {
 	return ReleaseResult{Reason: reason}
 }
 
-// Release hands a leased Flow back to its state with no attempt spent, so that
-// another worker may claim it. The server keeps count: past the policy's
-// MaxReleases it applies a release as a retry. It needs ferricstore2 0.2.11 or
-// newer; other servers answer with an unknown-command error.
+// Release hands a claimed Flow back to its state without counting an attempt,
+// so that another worker may claim it. Use it when this worker cannot do the
+// work now, for example because it shuts down.
+//
+//	err := client.Release(ctx, ferricstore.ReleaseOptions{
+//		ID: job.ID, LeaseToken: job.LeaseToken, FencingToken: job.FencingToken,
+//		PartitionKey: job.PartitionKey,
+//		Reason:       "shutting down",
+//	})
+//
+// After as many releases as MaxReleases in the policy allows, 100 at first, a
+// further one counts as a retry. Releasing needs ferricstore2 0.2.11 or newer;
+// other servers answer with an unknown-command or "unsupported opcode" error.
 func (c *Client) Release(ctx context.Context, opt ReleaseOptions) error {
 	if err := validateClaimedMutation(opt.ID, opt.LeaseToken, opt.FencingToken, opt.NowMS); err != nil {
 		return err
@@ -116,8 +173,17 @@ func (c *Client) Release(ctx context.Context, opt ReleaseOptions) error {
 	return c.typedStatus(ctx, args...)
 }
 
-// ReleaseMany hands leased Flows back, as Release does, and returns how many
-// the server took. With Independent set, a *ReleaseItemsError names the rest.
+// ReleaseMany hands claimed Flows back, as [Client.Release] does, and returns
+// how many the server took. With Independent set, a [ReleaseItemsError] names
+// the rest; without it, one stale lease refuses all Flows of its partition.
+//
+//	released, err := client.ReleaseMany(ctx, ferricstore.ReleaseManyOptions{
+//		Items: jobs, Reason: "shutting down", Independent: ferricstore.Bool(true),
+//	})
+//	var refused *ferricstore.ReleaseItemsError
+//	if errors.As(err, &refused) {
+//		slog.Info("some leases had run out", "released", released, "lost", len(refused.Failures))
+//	}
 func (c *Client) ReleaseMany(ctx context.Context, opt ReleaseManyOptions) (int, error) {
 	if len(opt.Items) == 0 {
 		return 0, nil

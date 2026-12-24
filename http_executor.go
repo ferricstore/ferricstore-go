@@ -17,20 +17,49 @@ import (
 	"time"
 )
 
+// ErrHTTPConnectionAffineCommand is returned over HTTP for a command that
+// belongs to one connection: a transaction, pub/sub, AUTH, CLIENT and similar.
+// Use a ferric:// or ferrics:// URL for these.
 var ErrHTTPConnectionAffineCommand = errors.New("command requires the native TCP transport")
 
-// HTTPError is a stable HTTP transport, gateway, or command failure.
+// HTTPError is a failure over HTTP: of the request, of a gateway in between, or
+// of one command. Look at Code to decide what to do.
+//
+//	_, err := client.KV().Get(ctx, "order:1001")
+//	var failure *ferricstore.HTTPError
+//	if errors.As(err, &failure) && failure.StatusCode == http.StatusUnauthorized {
+//		return errors.New("the token for FerricStore has expired")
+//	}
+//
+// Over the native protocol the server's refusal is a [NativeError].
 type HTTPError struct {
-	StatusCode   int
-	Code         string
-	Message      string
-	Retryable    bool
-	SafeToRetry  bool
+	// StatusCode is the HTTP status, 200 when a single command failed inside a
+	// good response, or 0 when no response came.
+	StatusCode int
+	// Code is a stable word for the reason: "closed", "invalid_request",
+	// "request_too_large", "too_many_commands", "client_overloaded",
+	// "request_timeout", "response_too_large", "invalid_response", or one the
+	// server sent.
+	Code string
+	// Message explains the failure for a person. Do not compare it in code; use
+	// Code.
+	Message string
+	// Retryable is true when the server says that the same command can succeed
+	// later.
+	Retryable bool
+	// SafeToRetry is true when the server says that the command did not run, so
+	// that repeating it cannot do the work twice.
+	SafeToRetry bool
+	// RetryAfterMS is how long the server asks you to wait before the next
+	// attempt, in milliseconds; 0 when it did not say.
 	RetryAfterMS int64
-	Details      map[string]any
-	Cause        error
+	// Details holds the remaining fields of the server's error, or nil.
+	Details map[string]any
+	// Cause is the error underneath, such as a failed connection, or nil.
+	Cause error
 }
 
+// Error returns the message, or the code when there is no message.
 func (e *HTTPError) Error() string {
 	if e == nil {
 		return ""
@@ -41,6 +70,8 @@ func (e *HTTPError) Error() string {
 	return "ferricstore HTTP " + e.Code
 }
 
+// Unwrap returns Cause, so that [errors.Is] finds for example
+// [context.DeadlineExceeded].
 func (e *HTTPError) Unwrap() error {
 	if e == nil {
 		return nil
@@ -48,8 +79,12 @@ func (e *HTTPError) Unwrap() error {
 	return e.Cause
 }
 
-// HTTPExecutor executes the SDK's unchanged command surface through the
-// FerricStore stateless HTTP/HTTPS batch endpoint.
+// HTTPExecutor sends commands as HTTP requests, for networks that let only HTTP
+// through and for short-lived functions without a lasting connection.
+// Everything in this package works over it except what needs one lasting
+// connection: transactions, pub/sub and server events, which fail with
+// [ErrHTTPConnectionAffineCommand] or a similar error. [NewClientFromURL] makes
+// one for an http:// or https:// URL.
 type HTTPExecutor struct {
 	baseURL string
 	secure  bool
@@ -62,6 +97,18 @@ type HTTPExecutor struct {
 	closed    bool
 }
 
+// NewHTTPExecutorFromURL returns an executor for an http:// or https:// URL,
+// with the rules of [NewClientFromURL]. Use it to wrap or share the executor;
+// otherwise [NewClientFromURL] with [WithHTTPOptions] is shorter. Invalid
+// options are an error here, and nothing is sent yet.
+//
+//	executor, err := ferricstore.NewHTTPExecutorFromURL("https://flows.example.com",
+//		ferricstore.WithHTTPBearerToken(os.Getenv("FLOWS_TOKEN")))
+//	if err != nil {
+//		return err
+//	}
+//	client := ferricstore.NewClientWithExecutor(executor)
+//	defer client.Close()
 func NewHTTPExecutorFromURL(rawURL string, opts ...HTTPOption) (*HTTPExecutor, error) {
 	baseURL, secure, err := parseHTTPBaseURL(rawURL)
 	if err != nil {
@@ -124,6 +171,16 @@ func (e *HTTPExecutor) configure() {
 	e.client = &http.Client{Transport: transport, CheckRedirect: preserveHTTPRedirectHeaders}
 }
 
+// Do sends one command as one request and returns its reply without the codec.
+// A command that belongs to a connection fails with
+// [ErrHTTPConnectionAffineCommand].
+//
+//	executor, err := ferricstore.NewHTTPExecutorFromURL("http://127.0.0.1:4000")
+//	if err != nil {
+//		return err
+//	}
+//	defer executor.Close()
+//	reply, err := executor.Do(ctx, "GET", "order:1001")
 func (e *HTTPExecutor) Do(ctx context.Context, args ...any) (any, error) {
 	results, err := e.executeBatch(ctx, [][]any{args})
 	if err != nil {
@@ -135,6 +192,20 @@ func (e *HTTPExecutor) Do(ctx context.Context, args ...any) (any, error) {
 	return results[0].value, nil
 }
 
+// Pipeline sends many commands in one request, up to the limit of
+// [WithHTTPMaxBatchCommands], and returns their replies in order. It is not
+// atomic; failed commands come back as a [PipelineError] next to the full
+// result slice.
+//
+//	executor, err := ferricstore.NewHTTPExecutorFromURL("http://127.0.0.1:4000")
+//	if err != nil {
+//		return err
+//	}
+//	defer executor.Close()
+//	replies, err := executor.Pipeline(ctx, [][]any{
+//		{"GET", "order:1001"},
+//		{"GET", "order:1002"},
+//	})
 func (e *HTTPExecutor) Pipeline(ctx context.Context, commands [][]any) ([]any, error) {
 	results, err := e.pipelineDetailed(ctx, commands)
 	if err != nil {
@@ -152,6 +223,8 @@ func (e *HTTPExecutor) pipelineDetailed(
 	return e.executeBatch(ctx, commands)
 }
 
+// Close refuses later commands and closes idle connections. It does not touch a
+// client given with [WithHTTPClient].
 func (e *HTTPExecutor) Close() error {
 	e.mu.Lock()
 	if e.closed {

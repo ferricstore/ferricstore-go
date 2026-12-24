@@ -2,22 +2,37 @@ package ferricstore
 
 import "errors"
 
-// RequestDelivery describes whether a failed command reached FerricStore.
-// Mutation recovery must only issue a fallback write for NotSent or Rejected;
-// Unknown may hide a successful commit and requires read/reclaim recovery.
+// RequestDelivery says whether a command that failed reached the server. It
+// matters for writes: after a timeout the write may have happened, and doing it
+// again would do the work twice.
+//
+//	_, err := client.KV().Incr(ctx, "invoice-number")
+//	var failure ferricstore.RequestDeliveryFailure
+//	if errors.As(err, &failure) && failure.RequestDelivery() != ferricstore.RequestDeliveryUnknown {
+//		_, err = client.KV().Incr(ctx, "invoice-number") // safe: the first one did not run
+//	}
+//
+// With RequestDeliveryUnknown, read the state first and then decide.
 type RequestDelivery uint8
 
 const (
+	// RequestDeliveryUnknown means the command may have run. It is the zero
+	// value.
 	RequestDeliveryUnknown RequestDelivery = iota
+	// RequestDeliveryNotSent means the command never left this process, for
+	// example because a queue was full.
 	RequestDeliveryNotSent
+	// RequestDeliveryRejected means the server got the command and refused it
+	// without a change.
 	RequestDeliveryRejected
 )
 
-// RequestDeliveryFailure is implemented by transport and server errors whose
-// delivery outcome is known. Custom executors should implement this interface
-// when they can prove that a request was not sent or was rejected.
+// RequestDeliveryFailure is an error that knows whether its command reached the
+// server; [NativeError] and [HTTPError] are two. Implement it in your own
+// [Executor] when you can prove that a request was not sent or was refused.
 type RequestDeliveryFailure interface {
 	error
+	// RequestDelivery returns what is known about the failed command.
 	RequestDelivery() RequestDelivery
 }
 

@@ -11,7 +11,22 @@ import (
 	"time"
 )
 
+// Executor sends one command and returns its reply. It is the seam between
+// [Client] and the wire: [NativeExecutor], [HTTPExecutor],
+// [TopologyNativeExecutor], [AutoBatchExecutor] and [BufferedExecutor] all
+// implement it, and a test can supply its own to run without a server:
+//
+//	type recorder struct{ commands [][]any }
+//
+//	func (r *recorder) Do(ctx context.Context, args ...any) (any, error) {
+//		r.commands = append(r.commands, args)
+//		return "OK", nil
+//	}
+//
+// Pass an implementation to [NewClientWithExecutor].
 type Executor interface {
+	// Do sends one command, its name first and then its arguments, and waits
+	// for the reply. It must respect the deadline and the cancellation of ctx.
 	Do(ctx context.Context, args ...any) (any, error)
 }
 
@@ -40,18 +55,40 @@ type typedCommandStateExecutor interface {
 	doTypedWithState(ctx context.Context, allowQueued bool, args ...any) (any, bool, error)
 }
 
-// PipelineFailure identifies one failed command in a non-atomic pipeline.
+// PipelineFailure is one command of a pipeline that failed. The commands before
+// and after it were run all the same. See [PipelineError].
 type PipelineFailure struct {
+	// Index is the position of the failed command in the slice given to
+	// Pipeline, counted from 0.
 	Index int
-	Err   error
+	// Err is the reason this command failed; the other commands are not
+	// affected by it.
+	Err error
 }
 
-// PipelineError reports every failed command while Pipeline still returns the
-// complete result slice. Failed positions in that slice contain the same error.
+// PipelineError reports every command of a pipeline that failed, while Pipeline
+// still returns the complete result slice. The commands that are not listed did
+// run, so repeat only the listed ones. Failed positions in the result slice
+// hold the same error.
+//
+//	results, err := client.Pipeline(ctx, [][]any{
+//		{"SET", "order:1", "paid"},
+//		{"INCR", "order:1"}, // fails: the value is not a number
+//	})
+//	var failed *ferricstore.PipelineError
+//	if errors.As(err, &failed) {
+//		for _, failure := range failed.Failures {
+//			slog.Warn("command failed", "position", failure.Index, "error", failure.Err)
+//		}
+//	}
+//	_ = results[0] // still the reply of SET
 type PipelineError struct {
+	// Failures lists the failed commands in the order they were sent; it holds
+	// at least one.
 	Failures []PipelineFailure
 }
 
+// Error names the first failed command, and says how many others failed too.
 func (e *PipelineError) Error() string {
 	if e == nil || len(e.Failures) == 0 {
 		return ""
@@ -63,6 +100,8 @@ func (e *PipelineError) Error() string {
 	return fmt.Sprintf("ferricstore pipeline completed with %d command failures (first at command %d: %v)", len(e.Failures), failure.Index, failure.Err)
 }
 
+// Unwrap returns the reason of each failure, so that [errors.Is] and
+// [errors.As] look through all of them.
 func (e *PipelineError) Unwrap() []error {
 	if e == nil {
 		return nil
@@ -80,8 +119,21 @@ type detailedPipelineExecutor interface {
 	pipelineDetailed(ctx context.Context, commands [][]any) ([]pipelineItemResult, error)
 }
 
+// ClientOption changes how a [Client] is built, for example its codec with
+// [WithCodec] or its connection with [WithNativeOptions] and [WithHTTPOptions].
+// Options apply in the order given, and a nil option is skipped.
 type ClientOption func(*Client)
 
+// WithCodec sets how values such as payloads, named values and key-value data
+// are turned into bytes and back. The default, [RawCodec], accepts only strings
+// and bytes, so a client that stores maps or structs needs another one:
+//
+//	client := ferricstore.NewClient("127.0.0.1:6388",
+//		ferricstore.WithCodec(ferricstore.JSONCodec{}))
+//
+// Every process that reads the same data must use the same codec. The client
+// calls your own codec from one goroutine at a time and copies what it returns;
+// use [WithConcurrentCodec] to remove that cost. A nil codec is ignored.
 func WithCodec(codec Codec) ClientOption {
 	return func(c *Client) {
 		if !codecIsNil(codec) {
@@ -90,10 +142,19 @@ func WithCodec(codec Codec) ClientOption {
 	}
 }
 
-// WithConcurrentCodec installs a custom codec without serialization or output
-// snapshots. The codec must support overlapping calls and must return mutable
-// values whose ownership is transferred to the caller. Prefer WithCodec unless
-// those guarantees are known to hold.
+// WithConcurrentCodec sets a codec that the client may call from several
+// goroutines at once, without a lock and without copying the result. Use it for
+// a codec that costs much CPU time, such as compression, once a profile shows
+// that calls wait for each other in [WithCodec].
+//
+// The codec must be safe for overlapping calls, and every mutable value it
+// returns must belong to the caller. A codec that reuses a buffer corrupts data
+// here.
+//
+//	type gzipJSON struct{ ferricstore.JSONCodec } // Encode and Decode keep no state
+//
+//	client := ferricstore.NewClient("127.0.0.1:6388",
+//		ferricstore.WithConcurrentCodec(gzipJSON{}))
 func WithConcurrentCodec(codec Codec) ClientOption {
 	return func(c *Client) {
 		if !codecIsNil(codec) {
@@ -102,9 +163,17 @@ func WithConcurrentCodec(codec Codec) ClientOption {
 	}
 }
 
-// WithNativeOptions configures the NativeExecutor owned by NewClient or
-// NewClientFromURL. NewClientWithExecutor never mutates its caller-owned
-// executor; configure an injected NativeExecutor when constructing it.
+// WithNativeOptions sets connection options such as credentials, TLS and
+// timeouts for the native connection that [NewClient] or [NewClientFromURL]
+// opens. It does nothing for a client on an http:// URL, and nothing for
+// [NewClientWithExecutor]: configure that executor when you build it.
+//
+//	client := ferricstore.NewClient("flows.internal:6389",
+//		ferricstore.WithNativeOptions(
+//			ferricstore.WithNativeTLS(nil), // the certificate authorities of the system
+//			ferricstore.WithNativeCredentials("billing", os.Getenv("FERRICSTORE_PASSWORD")),
+//			ferricstore.WithNativeTimeout(5*time.Second),
+//		))
 func WithNativeOptions(opts ...NativeOption) ClientOption {
 	return func(c *Client) {
 		if !c.ownsTransportConfiguration {
@@ -123,6 +192,21 @@ func WithNativeOptions(opts ...NativeOption) ClientOption {
 	}
 }
 
+// Client talks to one FerricStore or ferricstore2 server, or to a cluster of
+// them. Its own methods are the Flow commands, such as [Client.Create],
+// [Client.ClaimJobs] and [Client.Complete]; methods such as [Client.KV] and
+// [Client.Hash] return helpers for the key-value commands of FerricStore.
+//
+// Create one client when the process starts, share it between all goroutines,
+// and close it at the end. It holds one connection, on which many calls run at
+// the same time.
+//
+//	client := ferricstore.NewClient("127.0.0.1:6388",
+//		ferricstore.WithCodec(ferricstore.JSONCodec{}))
+//	defer client.Close()
+//
+// To run handlers for work, build a [QueueClient] or a [Workflow] on top of the
+// client.
 type Client struct {
 	exec                       Executor
 	closer                     func() error
@@ -152,6 +236,21 @@ type Client struct {
 	tdigest     *TDigestStore
 }
 
+// NewClient returns a client for the server at addr, a "host:port" whose port
+// is 6388 when left out. Use it when the address is fixed or comes from your
+// own configuration; [NewClientFromURL] also takes the user, the password and
+// TLS from one string.
+//
+// It does not connect. The first command does, so a wrong address or password
+// shows up as the error of that command. Without options the client uses
+// [RawCodec], a 30-second timeout for each command, and no TLS.
+//
+//	client := ferricstore.NewClient("127.0.0.1:6388")
+//	defer client.Close()
+//
+//	if _, err := client.Ping(ctx); err != nil {
+//		return fmt.Errorf("FerricStore is not reachable: %w", err)
+//	}
 func NewClient(addr string, opts ...ClientOption) *Client {
 	exec := NewNativeExecutor(addr)
 	client := newClientWithExecutor(exec, true, opts...)
@@ -159,6 +258,25 @@ func NewClient(addr string, opts ...ClientOption) *Client {
 	return client
 }
 
+// NewClientFromURL returns a client for the server in a URL, which suits a
+// setting such as FERRICSTORE_URL. The scheme selects the transport:
+//
+//   - ferric://host:6388 is the native protocol, and ferrics://host:6389 is the
+//     same over TLS.
+//   - http://host:port and https://host:port send each command as a separate
+//     request, for networks that let only HTTP through.
+//
+// A user and password may stand before the host, and "?timeout=5s" sets the
+// time allowed for each command. A path, a fragment or any other query option
+// is an error, and so is an unknown scheme; the function does not connect.
+//
+//	client, err := ferricstore.NewClientFromURL(
+//		"ferrics://"+url.UserPassword("billing", password).String()+"@flows.internal:6389?timeout=5s",
+//		ferricstore.WithCodec(ferricstore.JSONCodec{}))
+//	if err != nil {
+//		return err
+//	}
+//	defer client.Close()
 func NewClientFromURL(rawurl string, opts ...ClientOption) (*Client, error) {
 	scheme, _, _ := strings.Cut(rawurl, ":")
 	switch strings.ToLower(scheme) {
@@ -187,6 +305,18 @@ func NewClientFromURL(rawurl string, opts ...ClientOption) (*Client, error) {
 	}
 }
 
+// NewClientWithExecutor returns a client that sends its commands through exec.
+// Use it for an executor you configured yourself, for a wrapper that measures
+// or logs commands, or for a fake in a test:
+//
+//	executor := ferricstore.NewNativeExecutor("127.0.0.1:6388",
+//		ferricstore.WithNativeLanes(16))
+//	client := ferricstore.NewClientWithExecutor(executor,
+//		ferricstore.WithCodec(ferricstore.JSONCodec{}))
+//	defer client.Close()
+//
+// [Client.Close] also closes exec when exec has a Close method.
+// [WithNativeOptions] and [WithHTTPOptions] have no effect here.
 func NewClientWithExecutor(exec Executor, opts ...ClientOption) *Client {
 	return newClientWithExecutor(exec, false, opts...)
 }
@@ -222,6 +352,9 @@ func newClientWithExecutor(exec Executor, ownsTransportConfiguration bool, opts 
 	return client
 }
 
+// Close ends an open transaction and closes the connection. Calls still waiting
+// for a reply fail. Stop workers first, or their last results are lost. It is
+// safe to call Close more than once.
 func (c *Client) Close() error {
 	c.legacyMu.Lock()
 	legacy := c.legacy
@@ -236,6 +369,10 @@ func (c *Client) Close() error {
 	return c.closer()
 }
 
+// DroppedEvents counts the server events this client threw away because nobody
+// read them fast enough; a number that grows means [PubSub.Next] or
+// [PubSub.NextEvent] is called too rarely. It is 0 for a transport without
+// events, such as HTTP.
 func (c *Client) DroppedEvents() uint64 {
 	if c == nil {
 		return 0
@@ -250,22 +387,79 @@ func (c *Client) DroppedEvents() uint64 {
 	}
 }
 
-func (c *Client) Codec() Codec                         { return originalCodec(c.codec) }
-func (c *Client) KV() *KeyValueStore                   { return c.kv }
-func (c *Client) Hash() *HashStore                     { return c.hash }
-func (c *Client) ListStore() *ListStore                { return c.list }
-func (c *Client) SetStore() *SetStore                  { return c.set }
-func (c *Client) SortedSet() *SortedSetStore           { return c.zset }
-func (c *Client) Stream() *StreamStore                 { return c.stream }
-func (c *Client) Bitmap() *BitmapStore                 { return c.bitmap }
-func (c *Client) HyperLogLog() *HyperLogLogStore       { return c.hyperloglog }
-func (c *Client) Geo() *GeoStore                       { return c.geo }
-func (c *Client) Bloom() *BloomFilterStore             { return c.bloom }
-func (c *Client) Cuckoo() *CuckooFilterStore           { return c.cuckoo }
-func (c *Client) CountMinSketch() *CountMinSketchStore { return c.cms }
-func (c *Client) TopK() *TopKStore                     { return c.topk }
-func (c *Client) TDigest() *TDigestStore               { return c.tdigest }
+// Codec returns the codec of this client, which other code can use to encode a
+// value the same way.
+func (c *Client) Codec() Codec { return originalCodec(c.codec) }
 
+// KV returns the commands for plain keys: get, set, counters, expiry, locks and
+// rate limits.
+func (c *Client) KV() *KeyValueStore { return c.kv }
+
+// Hash returns the commands for hashes: one key that holds named fields, such
+// as a user profile.
+func (c *Client) Hash() *HashStore { return c.hash }
+
+// ListStore returns the commands for lists: ordered values that you add and
+// take at both ends.
+func (c *Client) ListStore() *ListStore { return c.list }
+
+// SetStore returns the commands for sets: unordered values without duplicates,
+// such as tags.
+func (c *Client) SetStore() *SetStore { return c.set }
+
+// SortedSet returns the commands for sorted sets: members ordered by a score,
+// such as a leaderboard.
+func (c *Client) SortedSet() *SortedSetStore { return c.zset }
+
+// Stream returns the commands for streams: append-only logs that several
+// consumers can share.
+func (c *Client) Stream() *StreamStore { return c.stream }
+
+// Bitmap returns the commands for single bits of a value, such as one bit for
+// each user who was active today.
+func (c *Client) Bitmap() *BitmapStore { return c.bitmap }
+
+// HyperLogLog returns the commands that estimate how many different values were
+// seen, in a small fixed space.
+func (c *Client) HyperLogLog() *HyperLogLogStore { return c.hyperloglog }
+
+// Geo returns the commands for positions on the map: store places, and find
+// those near a point.
+func (c *Client) Geo() *GeoStore { return c.geo }
+
+// Bloom returns the commands for Bloom filters: a small answer to "was this
+// seen before?" that is sometimes a wrong yes and never a wrong no.
+func (c *Client) Bloom() *BloomFilterStore { return c.bloom }
+
+// Cuckoo returns the commands for Cuckoo filters, which work like Bloom filters
+// and can also forget an item.
+func (c *Client) Cuckoo() *CuckooFilterStore { return c.cuckoo }
+
+// CountMinSketch returns the commands that estimate how often each value was
+// seen, in a small fixed space.
+func (c *Client) CountMinSketch() *CountMinSketchStore { return c.cms }
+
+// TopK returns the commands that keep the most frequent values of a stream.
+func (c *Client) TopK() *TopKStore { return c.topk }
+
+// TDigest returns the commands that estimate percentiles, such as the 99th
+// percentile of a response time.
+func (c *Client) TDigest() *TDigestStore { return c.tdigest }
+
+// Command sends any command by name and returns the reply as the server gave
+// it, without the codec. Use it for a command that has no method in this
+// package, and prefer the method when there is one.
+//
+// Replies arrive as int64, float64, []byte, []any, map[string]any or nil. For a
+// command unknown to this package on a cluster, use [Client.CommandForKey],
+// which says where to send it. WATCH, MULTI, EXEC and DISCARD are refused here
+// because they belong to one connection: use [Client.Transaction].
+//
+//	reply, err := client.Command(ctx, "OBJECT", "ENCODING", "order:1001")
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Printf("%s\n", reply)
 func (c *Client) Command(ctx context.Context, args ...any) (any, error) {
 	if err := validateCommandArgs(args); err != nil {
 		return nil, err

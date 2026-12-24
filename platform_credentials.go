@@ -16,38 +16,65 @@ import (
 
 const platformCredentialResponseLimit = 1 << 20
 
-// PlatformCredentialRequest identifies the organization and cluster for a
-// short-lived native credential. ClusterID is the Platform cluster UUID.
+// PlatformCredentialRequest says for which cluster of the FerricStore Platform
+// you want a short-lived sign-in.
 type PlatformCredentialRequest struct {
+	// Organization is the name of the organization, needed when the token
+	// belongs to more than one.
 	Organization string
-	ClusterID    string
-	TTL          time.Duration
+	// ClusterID is the UUID of the cluster. It is required.
+	ClusterID string
+	// TTL is how long the sign-in works, from one minute to one hour. 0 takes
+	// the default of the Platform.
+	TTL time.Duration
 }
 
-// PlatformCredential is a short-lived, scoped FerricStore native credential.
-// The originating Platform bearer token is never forwarded to the data plane.
+// PlatformCredential is a short-lived sign-in for one cluster. Your Platform
+// token is never sent to the cluster itself.
 type PlatformCredential struct {
-	Endpoint              string
-	Username              string
-	Password              string
-	ExpiresAt             time.Time
-	Namespace             string
+	// Endpoint is the ferrics:// URL of the cluster, without the sign-in.
+	Endpoint string
+	// Username is the user for [WithNativeCredentials].
+	Username string
+	// Password is the password for [WithNativeCredentials]. Do not log it.
+	Password string
+	// ExpiresAt is when the sign-in stops working. Get a new one and a new
+	// client before then.
+	ExpiresAt time.Time
+	// Namespace is the key prefix this sign-in may use.
+	Namespace string
+	// CredentialFingerprint identifies the sign-in in audit logs without giving
+	// it away.
 	CredentialFingerprint string
-	ClusterID             string
-	OrganizationID        string
-	Principal             string
-	PrincipalType         string
+	// ClusterID is the UUID of the cluster it is for.
+	ClusterID string
+	// OrganizationID is the ID of the organization that owns the cluster.
+	OrganizationID string
+	// Principal is the user or service account the token belonged to.
+	Principal string
+	// PrincipalType says which of the two Principal is.
+	PrincipalType string
 }
 
-// PlatformCredentialBroker exchanges Platform user or service-account bearer
-// tokens for short-lived FerricStore native credentials.
+// PlatformCredentialBroker trades a token of the FerricStore Platform for a
+// short-lived sign-in to one cluster, so that no long-lived password has to be
+// stored with a service. You do not need it for a server you run yourself.
 type PlatformCredentialBroker struct {
 	baseURL *url.URL
 	client  *http.Client
 }
 
-// NewPlatformCredentialBroker validates a Platform control-plane URL. HTTPS is
-// required except for loopback development and integration endpoints.
+// NewPlatformCredentialBroker returns a broker for the control plane at
+// controlURL. The URL must be https://, except on the local machine. A nil
+// client uses one with a 15-second timeout; redirects are refused in any case,
+// so that the token cannot be sent elsewhere.
+//
+//	broker, err := ferricstore.NewPlatformCredentialBroker("https://platform.example.com", nil)
+//	if err != nil {
+//		return err
+//	}
+//	client, _, err := broker.NewClient(ctx, os.Getenv("FERRICSTORE_PLATFORM_TOKEN"),
+//		ferricstore.PlatformCredentialRequest{ClusterID: "018f20dc-7c39-7f16-9fa8-7e807f9a0f48"})
 func NewPlatformCredentialBroker(controlURL string, client *http.Client) (*PlatformCredentialBroker, error) {
 	parsed, err := url.Parse(strings.TrimSpace(controlURL))
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
@@ -67,8 +94,26 @@ func NewPlatformCredentialBroker(controlURL string, client *http.Client) (*Platf
 	return &PlatformCredentialBroker{baseURL: &copyURL, client: client}, nil
 }
 
-// Exchange requests one scoped native credential. bearerToken may be a
-// time-limited fsp_user_ token or an fsp_sa_ service-account token.
+// Exchange returns a short-lived sign-in for a cluster. bearerToken is a user
+// token (fsp_user_...) or a service account token (fsp_sa_...). Use
+// [PlatformCredentialBroker.NewClient] unless you connect in your own way.
+//
+//	broker, err := ferricstore.NewPlatformCredentialBroker("https://platform.example.com", nil)
+//	if err != nil {
+//		return err
+//	}
+//	credential, err := broker.Exchange(ctx, token, ferricstore.PlatformCredentialRequest{
+//		Organization: "acme",
+//		ClusterID:    "018f20dc-7c39-7f16-9fa8-7e807f9a0f48",
+//		TTL:          15 * time.Minute,
+//	})
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println("valid until", credential.ExpiresAt)
+//
+// A refusal is an error that names the HTTP status and the code of the
+// Platform.
 func (b *PlatformCredentialBroker) Exchange(
 	ctx context.Context,
 	bearerToken string,
@@ -181,8 +226,25 @@ func (b *PlatformCredentialBroker) Exchange(
 	}, nil
 }
 
-// NewClient exchanges a control-plane token and constructs a native client
-// configured with the resulting temporary credential.
+// NewClient gets a short-lived sign-in and returns a client that uses it, with
+// the sign-in itself so that you know when to replace the client.
+//
+//	broker, err := ferricstore.NewPlatformCredentialBroker("https://platform.example.com", nil)
+//	if err != nil {
+//		return err
+//	}
+//	client, credential, err := broker.NewClient(ctx, token,
+//		ferricstore.PlatformCredentialRequest{
+//			ClusterID: "018f20dc-7c39-7f16-9fa8-7e807f9a0f48",
+//			TTL:       time.Hour,
+//		},
+//		ferricstore.WithCodec(ferricstore.JSONCodec{}))
+//	if err != nil {
+//		return err
+//	}
+//	defer client.Close()
+//	renewAt := credential.ExpiresAt.Add(-5 * time.Minute)
+//	_ = renewAt
 func (b *PlatformCredentialBroker) NewClient(
 	ctx context.Context,
 	bearerToken string,

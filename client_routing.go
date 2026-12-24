@@ -10,9 +10,14 @@ type explicitRoutingExecutor interface {
 	doForKey(context.Context, any, ...any) (any, error)
 }
 
-// CommandForKey executes a command using an explicit topology routing key.
-// It is intended for server/module commands that this SDK does not yet know
-// how to route. On non-topology executors it behaves like Command.
+// CommandForKey is [Client.Command] with a key that says which node of a
+// cluster gets the command. Use it on a cluster for a command this package does
+// not know, such as one of a server extension. Without a cluster the key makes
+// no difference.
+//
+//	reply, err := client.CommandForKey(ctx, "order:1001", "MYMODULE.TOTAL", "order:1001")
+//
+// The key must be a string, bytes or a number.
 func (c *Client) CommandForKey(ctx context.Context, key any, args ...any) (any, error) {
 	if !isRouteKey(key) {
 		return nil, fmt.Errorf("unsupported explicit routing key type %T", key)

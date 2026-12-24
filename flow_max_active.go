@@ -7,7 +7,8 @@ import (
 )
 
 const (
-	// FlowMaxActiveInfinity explicitly disables the active-runtime deadline.
+	// FlowMaxActiveInfinity as a MaxActiveMS lets a Flow stay open for ever, also
+	// when the policy of its type has a limit: an order that waits for a customer.
 	FlowMaxActiveInfinity       = "infinity"
 	maxFlowActiveMS       int64 = 31_536_000_000
 )

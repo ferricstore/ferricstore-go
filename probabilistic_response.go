@@ -22,11 +22,11 @@ func validateCMSIncrementResponse(value any, err error, expected int) (any, erro
 	return value, nil
 }
 
-// TopKEntry is one item returned by TOPK.LIST WITHCOUNT.
+// TopKEntry is one of the most frequent values, from [TopKStore.ListWithCount].
 type TopKEntry struct {
-	// Item is decoded with the Client's configured Codec.
+	// Item is the value, read with the codec of the client.
 	Item any
-	// Count is the item's non-negative estimated frequency.
+	// Count is the estimated number of times it occurred.
 	Count int64
 }
 

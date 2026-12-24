@@ -78,8 +78,8 @@ func (e *NativeExecutor) splitOversizedPipelineChunk(ctx context.Context, comman
 	return append(left, right...), nil
 }
 
-// ErrPipelineNotExecuted marks commands that were not attempted after an
-// earlier non-atomic pipeline chunk failed.
+// ErrPipelineNotExecuted marks the commands of a pipeline that were never sent,
+// because an earlier part of it failed. It is safe to send these again.
 var ErrPipelineNotExecuted = errors.New("ferricstore pipeline command was not executed")
 
 type pipelineChunkExecutionError struct {
