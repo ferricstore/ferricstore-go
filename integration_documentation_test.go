@@ -14,7 +14,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -24,10 +23,25 @@ const (
 	// one of the test server in its place.
 	documentationAddress = "127.0.0.1:6388"
 
-	// serviceExampleRunTime is how long a program that works until it is told
-	// to stop may run before it gets the signal.
-	serviceExampleRunTime = 5 * time.Second
+	// stopSoon is added to a program that works until it is told to stop. It
+	// sends the signal two seconds after the program began to listen for it.
+	stopSoon = `package main
+
+import (
+	"context"
+	"os"
+	"syscall"
+	"time"
 )
+
+func stopSoon(ctx context.Context, stop context.CancelFunc) (context.Context, context.CancelFunc) {
+	time.AfterFunc(2*time.Second, func() { _ = syscall.Kill(os.Getpid(), syscall.SIGTERM) })
+	return ctx, stop
+}
+`
+)
+
+var notifyContextCall = regexp.MustCompile(`signal\.NotifyContext\(.*\)`)
 
 // serverExamplesOutput marks what an example prints with a server. Without
 // one, go test must not run it, so the comment is not "// Output:".
@@ -150,26 +164,28 @@ func runDocumentationProgram(t *testing.T, code string) string {
 	ctx, cancel := integrationContext(t)
 	defer cancel()
 	directory := t.TempDir()
-	source, binary := filepath.Join(directory, "main.go"), filepath.Join(directory, "program")
-	code = strings.ReplaceAll(code, documentationAddress, integrationAddress())
-	if err := os.WriteFile(source, []byte(code), 0o600); err != nil {
-		t.Fatal(err)
+	binary := filepath.Join(directory, "program")
+	sources := map[string]string{"main.go": strings.ReplaceAll(code, documentationAddress, integrationAddress())}
+	if notifyContextCall.MatchString(code) {
+		sources["main.go"] = notifyContextCall.ReplaceAllString(sources["main.go"], "stopSoon($0)")
+		sources["stop_soon.go"] = stopSoon
 	}
-	if output, err := exec.CommandContext(ctx, "go", "build", "-o", binary, source).CombinedOutput(); err != nil {
+	build := []string{"build", "-o", binary}
+	for name, source := range sources {
+		path := filepath.Join(directory, name)
+		if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		build = append(build, path)
+	}
+	if output, err := exec.CommandContext(ctx, "go", build...).CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, output)
 	}
 
 	var stdout, stderr bytes.Buffer
 	program := documentationCommand(ctx, binary)
 	program.Dir, program.Stdout, program.Stderr = directory, &stdout, &stderr
-	if err := program.Start(); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(code, "signal.NotifyContext") {
-		stop := time.AfterFunc(serviceExampleRunTime, func() { _ = program.Process.Signal(syscall.SIGTERM) })
-		defer stop.Stop()
-	}
-	if err := program.Wait(); err != nil {
+	if err := program.Run(); err != nil {
 		t.Fatalf("run: %v\n%s%s", err, stdout.String(), stderr.String())
 	}
 	t.Logf("%s%s", stdout.String(), stderr.String())

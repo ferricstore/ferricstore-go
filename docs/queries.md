@@ -34,14 +34,18 @@ func main() {
 		}
 	}
 
-	time.Sleep(time.Second) // the index of FerricStore is a moment behind
-
-	answer, err := client.FlowQuery(ctx, `
+	const query = `
 		FROM runs
 		WHERE partition_key = @tenant AND type = @type AND state = @state
 		ORDER BY updated_at_ms DESC LIMIT 25
-		RETURN RECORDS (run_id, state, attribute.region)`,
-		map[string]any{"tenant": "queries-tenant", "type": "queries-order", "state": "charge"})
+		RETURN RECORDS (run_id, state, attribute.region)`
+	parameters := map[string]any{"tenant": "queries-tenant", "type": "queries-order", "state": "charge"}
+
+	answer, err := client.FlowQuery(ctx, query, parameters)
+	for err == nil && len(answer.Records) < 2 { // the index of FerricStore is a moment behind
+		time.Sleep(100 * time.Millisecond)
+		answer, err = client.FlowQuery(ctx, query, parameters)
+	}
 	var refused *ferricstore.FlowQueryError
 	if errors.As(err, &refused) {
 		log.Fatal("the query is not right: ", refused) // says where, and what to write
