@@ -34,6 +34,10 @@ func (c *Client) recordOrGet(ctx context.Context, record *FlowRecord, err error,
 	return record, nil
 }
 
+// List runs a bounded FQL1 FLOW.QUERY for runs of flowType in opt.PartitionKey
+// (defaulting to state "queued" when opt.State is empty and opt.TerminalOnly is
+// not set; ordered by updated_at_ms, limit 1..100, default 100). Rejects
+// IncludeCold and ConsistentProjection.
 func (c *Client) List(ctx context.Context, flowType string, opt ReadOptions) ([]FlowRecord, error) {
 	query, params, err := buildFlowListQuery(flowType, opt)
 	if err != nil {
@@ -42,6 +46,11 @@ func (c *Client) List(ctx context.Context, flowType string, opt ReadOptions) ([]
 	return c.executeFlowRecordQuery(ctx, query, params, flowQueryReadLimit(opt.Count))
 }
 
+// Search runs a bounded FQL1 FLOW.QUERY matching runs in opt.PartitionKey by
+// opt.Attributes and/or opt.StateMeta (requiring at least one metadata
+// predicate, plus a concrete opt.Type when opt.StateMeta is set; ordered by
+// updated_at_ms, limit 1..100, default 100). Rejects IncludeCold and
+// ConsistentProjection.
 func (c *Client) Search(ctx context.Context, opt SearchOptions) ([]FlowRecord, error) {
 	query, params, err := buildFlowSearchQuery(opt)
 	if err != nil {
@@ -63,6 +72,10 @@ func (c *Client) Exists(ctx context.Context, flowType string, opt ReadOptions) (
 	return count > 0, nil
 }
 
+// Terminals runs a bounded FQL1 FLOW.QUERY listing terminal runs (completed,
+// failed, or cancelled) for a concrete flowType in opt.PartitionKey (ordered by
+// updated_at_ms, limit 1..100, default 100). Rejects attribute predicates,
+// IncludeCold, and ConsistentProjection.
 func (c *Client) Terminals(ctx context.Context, flowType string, opt ReadOptions) ([]FlowRecord, error) {
 	query, params, err := buildFlowTerminalQuery(flowType, opt)
 	if err != nil {
@@ -71,6 +84,9 @@ func (c *Client) Terminals(ctx context.Context, flowType string, opt ReadOptions
 	return c.executeFlowRecordQuery(ctx, query, params, flowQueryReadLimit(opt.Count))
 }
 
+// Failures runs a bounded FQL1 FLOW.QUERY listing runs in state "failed" for
+// flowType in opt.PartitionKey (ordered by updated_at_ms, limit 1..100, default
+// 100). Rejects IncludeCold and ConsistentProjection.
 func (c *Client) Failures(ctx context.Context, flowType string, opt ReadOptions) ([]FlowRecord, error) {
 	query, params, err := buildFlowFailureQuery(flowType, opt)
 	if err != nil {
@@ -79,6 +95,10 @@ func (c *Client) Failures(ctx context.Context, flowType string, opt ReadOptions)
 	return c.executeFlowRecordQuery(ctx, query, params, flowQueryReadLimit(opt.Count))
 }
 
+// ByParent runs a bounded FQL1 FLOW.QUERY listing child runs with
+// parent_flow_id = parentFlowID in opt.PartitionKey (ordered by updated_at_ms,
+// limit 1..100, default 100). Rejects attribute predicates, TerminalOnly,
+// IncludeCold, and ConsistentProjection.
 func (c *Client) ByParent(ctx context.Context, parentFlowID string, opt ReadOptions) ([]FlowRecord, error) {
 	query, params, err := buildFlowLineageQuery("parent_flow_id", parentFlowID, opt)
 	if err != nil {
@@ -87,6 +107,10 @@ func (c *Client) ByParent(ctx context.Context, parentFlowID string, opt ReadOpti
 	return c.executeFlowRecordQuery(ctx, query, params, flowQueryReadLimit(opt.Count))
 }
 
+// ByRoot runs a bounded FQL1 FLOW.QUERY listing descendant runs with
+// root_flow_id = rootFlowID in opt.PartitionKey (ordered by updated_at_ms,
+// limit 1..100, default 100). Rejects attribute predicates, TerminalOnly,
+// IncludeCold, and ConsistentProjection.
 func (c *Client) ByRoot(ctx context.Context, rootFlowID string, opt ReadOptions) ([]FlowRecord, error) {
 	query, params, err := buildFlowLineageQuery("root_flow_id", rootFlowID, opt)
 	if err != nil {
@@ -95,6 +119,10 @@ func (c *Client) ByRoot(ctx context.Context, rootFlowID string, opt ReadOptions)
 	return c.executeFlowRecordQuery(ctx, query, params, flowQueryReadLimit(opt.Count))
 }
 
+// ByCorrelation runs a bounded FQL1 FLOW.QUERY listing runs with
+// correlation_id = correlationID in opt.PartitionKey (ordered by updated_at_ms,
+// limit 1..100, default 100). Rejects attribute predicates, TerminalOnly,
+// IncludeCold, and ConsistentProjection.
 func (c *Client) ByCorrelation(ctx context.Context, correlationID string, opt ReadOptions) ([]FlowRecord, error) {
 	query, params, err := buildFlowLineageQuery("correlation_id", correlationID, opt)
 	if err != nil {
@@ -159,6 +187,10 @@ func (c *Client) Info(ctx context.Context, flowType, partitionKey string, includ
 	return nativeMap(value)
 }
 
+// Stuck runs a bounded FQL1 FLOW.QUERY listing "running" runs of a concrete
+// flowType in partitionKey whose lease_deadline_ms is at or before
+// now - olderThanMS (ordered by lease_deadline_ms ASC, limit 1..100, default
+// 100). When now is nil, samples the client process wall clock.
 func (c *Client) Stuck(ctx context.Context, flowType string, partitionKey string, count *int, olderThanMS, now *int64) ([]FlowRecord, error) {
 	query, params, err := buildFlowStuckQuery(flowType, partitionKey, count, olderThanMS, now)
 	if err != nil {
@@ -167,6 +199,11 @@ func (c *Client) Stuck(ctx context.Context, flowType string, partitionKey string
 	return c.executeFlowRecordQuery(ctx, query, params, flowQueryReadLimit(count))
 }
 
+// History executes FLOW.HISTORY to return durable lifecycle events for opt.ID
+// (defaulting opt.Count to 100 when 0), with optional partition, event-ID,
+// timestamp, version, event-kind, worker, value-hydration, and payload-size
+// filters. Use History rather than the legacy FlowHistory telemetry wrapper on
+// FerricStore and ferricstore2 / embedded nodes.
 func (c *Client) History(ctx context.Context, opt HistoryOptions) ([]any, error) {
 	if err := validateFlowHistory(opt); err != nil {
 		return nil, err

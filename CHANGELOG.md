@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Format `(*FlowQueryError).Error()` to surface diagnostic message (falling
+  back to code), `[code]`, `(line X, column Y, byte Z)` position, detail, and
+  `Hint:` text when present; expand README and GoDoc coverage for FQL1
+  queries and pitfalls, `Client.History` (`FLOW.HISTORY`), Flow read helpers,
+  and running against `ferricstore2`.
 - Deprecate legacy Elixir-only `FERRICSTORE.TELEMETRY` wrappers
   `Client.TelemetryFlowQuery` and `Client.FlowHistory` (unsupported on
   `ferricstore2` and embedded nodes) in favor of `Client.FlowQuery`
