@@ -151,7 +151,9 @@ func TestClientChildResultsReadsTheGroupAndItsValuesInOneRead(t *testing.T) {
 
 	assertCommandPrefix(t, exec.calls[0], []any{"FLOW.GET", "report-1"})
 	assertCommandPair(t, exec.calls[0], "PARTITION", "tenant:1")
-	if !reflect.DeepEqual(exec.calls[1], []any{"FLOW.VALUE.MGET", "ref-result-1", "ref-error-2"}) {
+	if !reflect.DeepEqual(exec.calls[1], []any{
+		"FLOW.VALUE.MGET", "ref-result-1", "ref-error-2", "MAX_BYTES", int64(wholeValueBytes),
+	}) {
 		t.Fatalf("value read = %#v; want refs in child id order", exec.calls[1])
 	}
 	want := &ChildGroupResults{

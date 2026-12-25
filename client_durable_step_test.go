@@ -245,7 +245,7 @@ func TestStepReplaysCommittedResultWithoutRunningOrAdvancing(t *testing.T) {
 	if len(exec.calls) != 2 {
 		t.Fatalf("commands = %#v", exec.calls)
 	}
-	assertCommandPrefix(t, exec.calls[1], []any{"FLOW.VALUE.MGET", "ref-1"})
+	assertCommandPrefix(t, exec.calls[1], []any{"FLOW.VALUE.MGET", "ref-1", "MAX_BYTES", int64(wholeValueBytes)})
 	for _, call := range exec.calls {
 		if len(call) > 0 && call[0] == "FLOW.STEP_CONTINUE" {
 			t.Fatalf("replay advanced the flow: %#v", exec.calls)

@@ -261,7 +261,7 @@ func (c *Client) advanceClaim(
 }
 
 func (c *Client) durableStepStoredResult(ctx context.Context, ref string) (any, error) {
-	value, err := c.typedReply(ctx, "FLOW.VALUE.MGET", ref)
+	value, err := c.typedReply(ctx, "FLOW.VALUE.MGET", ref, "MAX_BYTES", int64(wholeValueBytes))
 	if err != nil {
 		return nil, err
 	}
@@ -274,6 +274,9 @@ func (c *Client) durableStepStoredResult(ctx context.Context, ref string) (any, 
 	}
 	if items[0] == nil {
 		return nil, errors.New("durable step committed result is missing")
+	}
+	if leftOut(items[0]) {
+		return nil, errors.New("durable step committed result is too large to read")
 	}
 	result, err := decodeValue(c.codec, items[0])
 	if err != nil {

@@ -53,16 +53,25 @@ func (c *Client) PutValue(ctx context.Context, name string, value any, opt Value
 	return c.ValuePut(ctx, value, opt)
 }
 
+// wholeValueBytes is the limit of a read without a limit: ferricstore2 answers only
+// the size of a value over 64 KiB when no limit is sent. No server stores 1 GiB.
+const wholeValueBytes = 1 << 30
+
+// leftOut tells whether the server answered the size of a value and not the value.
+func leftOut(item any) bool {
+	description, ok := item.(map[string]any)
+	return ok && description["value_omitted"] == true
+}
+
 // ValueMGet reads stored values by their references, in the order asked. The
 // references come from [Client.ValuePut], from FlowRecord.PayloadRef and
 // ValueRefs, and from "result_ref" and "error_ref" in FlowRecord.Raw.
 //
-// A reference that is gone gives nil. A value over maxBytes, or over 65,536
-// bytes when maxBytes is nil, gives a map with "value_size" instead: ask again
-// with that size.
+// A reference that is gone gives nil. Every value comes whole when maxBytes is
+// nil. A value over maxBytes gives a map with "value_size" and "value_omitted"
+// instead.
 //
-//	limit := int64(16 << 20)
-//	values, err := client.ValueMGet(ctx, []string{record.PayloadRef}, &limit)
+//	values, err := client.ValueMGet(ctx, []string{record.PayloadRef}, nil)
 //	if err != nil {
 //		return err
 //	}
@@ -79,7 +88,11 @@ func (c *Client) ValueMGet(ctx context.Context, refs []string, maxBytes *int64) 
 	for _, ref := range refs {
 		args = append(args, ref)
 	}
-	appendInt64Ptr(&args, "MAX_BYTES", maxBytes)
+	limit := int64(wholeValueBytes)
+	if maxBytes != nil {
+		limit = *maxBytes
+	}
+	args = append(args, "MAX_BYTES", limit)
 	value, err := c.typedReply(ctx, args...)
 	if err != nil {
 		return nil, err
@@ -93,6 +106,10 @@ func (c *Client) ValueMGet(ctx context.Context, refs []string, maxBytes *int64) 
 	}
 	out := make([]any, 0, len(items))
 	for _, item := range items {
+		if leftOut(item) {
+			out = append(out, item)
+			continue
+		}
 		decoded, err := decodeValue(c.codec, item)
 		if err != nil {
 			return nil, err

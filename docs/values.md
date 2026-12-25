@@ -113,9 +113,8 @@ if record != nil {
 ```
 
 `Get`, `List` and queries leave them out; `PayloadRef` says where the payload is, and
-`ValueMGet` reads many such references at once. It leaves out values above 64 KiB,
-unless its last argument allows more. A
-claim that sets `PayloadMaxBytes` keeps to that limit, and larger payloads stay out.
+`ValueMGet` reads many such references at once, whole unless its last argument sets a
+limit. A claim that sets `PayloadMaxBytes` keeps to that limit, and larger payloads stay out.
 [examples/large_payloads](../examples/large_payloads/main.go) is a complete program.
 
 ## Named values

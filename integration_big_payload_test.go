@@ -4,6 +4,7 @@ package ferricstore
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -89,8 +90,37 @@ func TestIntegrationGetNamesAPayloadAboveTheInlineLimit(t *testing.T) {
 	if record == nil || record.Payload != nil || record.PayloadRef == "" {
 		t.Fatalf("record payload %T, ref %q", record.Payload, record.PayloadRef)
 	}
-	values := must[[]any](t)(client.ValueMGet(ctx, []string{record.PayloadRef}, Int64(1_000_000)))
+	values := must[[]any](t)(client.ValueMGet(ctx, []string{record.PayloadRef}, nil))
 	if !reflect.DeepEqual(values, []any{payload}) {
 		t.Fatal("ValueMGet did not read the whole payload")
+	}
+}
+
+func TestIntegrationAStepThatWasDoneGivesItsWholeResult(t *testing.T) {
+	ctx, cancel := integrationContext(t)
+	defer cancel()
+	client := integrationClient(JSONCodec{})
+	defer client.Close()
+
+	name := "go-sdk-big-step-" + integrationSuffix("big-step")
+	report := bigPayload("report")
+	must[*FlowRecord](t)(NewQueueClient(client).Queue(name).Enqueue(ctx, name+"-1", "a topic", CreateOptions{}))
+	jobs := must[[]ClaimedItem](t)(client.ClaimJobs(ctx, ClaimDueOptions{
+		Type: name, State: "queued", Worker: "go-sdk-big-step-worker", IncludeState: true,
+	}))
+	requireLen(t, jobs, 1)
+
+	written, _, err := client.Step(ctx, jobs[0], "write", func() (any, error) { return report, nil }, "written")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, again, err := client.Step(ctx, written, "write", func() (any, error) {
+		return nil, errors.New("the step ran again")
+	}, "written")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(again, any(report)) {
+		t.Fatalf("result is a %T; want the whole report", again)
 	}
 }
