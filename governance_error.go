@@ -66,6 +66,11 @@ type GovernanceError struct {
 	Details map[string]any
 }
 
+// limitExhaustedMessage is how a refused claim begins where the server has no
+// room for the code, as in the answer to a completion and a claim in one
+// request.
+const limitExhaustedMessage = "Governance credits exhausted for "
+
 // Error returns the message of the server, or the reason when there is none.
 func (e *GovernanceError) Error() string {
 	if e == nil {
@@ -113,6 +118,9 @@ func governanceErrorAs(target, details any, message string) bool {
 		return false
 	}
 	reason, known := governanceReasons[asString(nativeErrorField(details, "code"))]
+	if !known && strings.HasPrefix(message, limitExhaustedMessage) {
+		reason, known = GovernanceLimitExhausted, true
+	}
 	if !known {
 		return false
 	}

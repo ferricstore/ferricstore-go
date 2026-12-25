@@ -326,3 +326,23 @@ func TestCompleteAndClaimRejectsMalformedReplies(t *testing.T) {
 		})
 	}
 }
+
+// The fused answer has room for a status and a message, not for the fields of a
+// refusal, so the message has to say that the running limit is reached.
+func TestCompleteAndClaimRecognisesAFullRunningLimit(t *testing.T) {
+	message := "Governance credits exhausted for flow-running:mail/queued"
+	claim := []byte{1, 0, byte(nativeStatusError), 0, 0, 0, byte(len(message))}
+	reply, err := decodeNativeCompleteAndClaimReply(
+		fusedReply(allOKSection(1), append(claim, message...)), nativeCompactClaimBase,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refused *GovernanceError
+	if !errors.As(reply.claimErr, &refused) || refused.Reason != GovernanceLimitExhausted {
+		t.Fatalf("claim error = %#v", reply.claimErr)
+	}
+	if refused.Message != message {
+		t.Fatalf("message = %q", refused.Message)
+	}
+}
