@@ -55,6 +55,9 @@
   guides in `docs/`. Tests refuse an exported item without a comment, a link that
   leads nowhere, and an example that does not compile; the integration tests run
   the examples against a server.
+- `CompleteAndClaim` at a full running limit returns a `GovernanceError` with the
+  reason `GovernanceLimitExhausted` for the claim, so workers wait for room instead
+  of taking it for an unknown error.
 
 ## 0.20.0 - 2026-12-24
 
