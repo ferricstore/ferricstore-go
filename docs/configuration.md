@@ -318,7 +318,7 @@ that is already open.
 
 ## Versions
 
-Go SDK 0.20.0 requires FerricStore 0.11.4 or newer, or any `ferricstore2`. Some
+Go SDK 0.21.0 requires FerricStore 0.11.4 or newer, or any `ferricstore2`. Some
 things need more:
 
 | Feature | Server |
