@@ -127,9 +127,16 @@ func TestWorkersExtendTheirLeasesWhileHandlersWork(t *testing.T) {
 	if extended["a"] < 2 || extended["b"] < 4 {
 		t.Fatalf("extensions = %v", extended)
 	}
-	time.Sleep(50 * time.Millisecond)
-	if after := len(server.sent("FLOW.EXTEND_LEASE")); after != extended["a"]+extended["b"] {
-		t.Fatalf("%d extensions after the work was done", after-extended["a"]-extended["b"])
+	// One that was on its way when the work ended may still arrive: the server
+	// refuses it. After that there are no more, where one was due each 20 ms.
+	time.Sleep(20 * time.Millisecond)
+	settled := len(server.sent("FLOW.EXTEND_LEASE"))
+	if late := settled - extended["a"] - extended["b"]; late > 1 {
+		t.Fatalf("%d extensions were on their way when the work was done", late)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if after := len(server.sent("FLOW.EXTEND_LEASE")); after != settled {
+		t.Fatalf("%d extensions after the work was done", after-settled)
 	}
 }
 
