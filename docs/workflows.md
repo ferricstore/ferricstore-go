@@ -103,6 +103,12 @@ for _, worker := range []*ferricstore.WorkflowWorker{cashier, packers} {
 }
 ```
 
+When a worker dies, its Flow comes to the next worker of this type that claims,
+also to one that asked for another state. That worker then runs the handler of
+the state the Flow is in. When it does not work on that state, it puts the Flow
+back: an order whose cashier died comes to a packer, waits in `charge` again, and
+goes to the next cashier.
+
 The options are those of [queue workers](queues.md#doing-the-jobs), with the same
 three ways to run and to [shut down](production.md#shutting-down).
 

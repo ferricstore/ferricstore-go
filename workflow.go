@@ -434,7 +434,8 @@ func (w *Workflow) Start(ctx context.Context, id string, payload any, opt Create
 //	})
 //	_, err := encoder.RunForever(ctx, time.Second)
 //
-// Every state must have a handler, or RunOnce returns an error. Nothing runs
+// Every state must have a handler, or RunOnce returns an error. The worker puts a
+// Flow back that another worker left in a state you did not name. Nothing runs
 // until you call [WorkflowWorker.RunForever], [WorkflowWorker.Start] or
 // [WorkflowWorker.RunOnce].
 func (w *Workflow) Worker(worker string, states []string, opts WorkerOptions) *WorkflowWorker {
@@ -458,7 +459,8 @@ type WorkflowWorkerResult struct {
 	// ClaimCalls is how many times it asked for work, once for each state in
 	// each round.
 	ClaimCalls int
-	// Released is how many Flows it handed back without counting an attempt.
+	// Released is how many Flows it handed back without counting an attempt,
+	// with those that a crashed worker had left in a state of other workers.
 	Released int
 }
 
@@ -524,8 +526,6 @@ func (w *WorkflowWorker) runOnce(ctx context.Context, drain *workerDrain) (Workf
 		if drain.draining() {
 			break
 		}
-		handler := w.workflow.handlers[stateName]
-
 		jobs, err := w.workflow.client.ClaimDue(ctx, ClaimDueOptions{
 			Type:             w.workflow.Type,
 			State:            stateName,
@@ -564,7 +564,14 @@ func (w *WorkflowWorker) runOnce(ctx context.Context, drain *workerDrain) (Workf
 			drain:    drain,
 			workflow: true,
 			handle: func(handlerCtx context.Context, job *heldJob) func() {
-				handled := w.invoke(handlerCtx, job, stateName, handler)
+				state, handler := w.handlerFor(job.record, stateName, opts.States)
+				if handler == nil {
+					return func() {
+						released, err := w.putBack(ctx, job.record, state)
+						count(&result.Released, released, err)
+					}
+				}
+				handled := w.invoke(handlerCtx, job, state, handler)
 				return func() {
 					if outcome, ok := handled.release(); ok {
 						released, err := releaseClaims(ctx, w.workflow.client, []ClaimedItem{job.claim()}, outcome)
