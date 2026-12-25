@@ -42,6 +42,10 @@
   `Wait: "none"` and no `Failure`, and `ByParent`, `ByRoot` and `ByCorrelation` with
   `Attributes` or `TerminalOnly`. `SpawnChildren` says which state is missing before
   anything is sent.
+- Fix values over 64 KiB on ferricstore2: a `Step` that was done before, `ValueMGet`
+  without a limit and `ChildResults` answered `{"value_size": ...}`, or an error of the
+  codec, where the value belongs. They bring it whole now, and `ValueMGet` with a limit
+  works with `JSONCodec`.
 - Fix answers that were not what the comments said: `ReturnRecord` gives the Flow, and
   `StringCodec` stores `[]byte` as text and not as a list of numbers.
 
