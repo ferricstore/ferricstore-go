@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Fix a workflow worker that ran the handler of the wrong state after a crash. A
+  claim for one state also brings Flows whose lease ran out in another one, and
+  the worker ran the handler of the state it had asked for: an order whose worker
+  died in `charge` could be shipped without a charge. The worker now runs the
+  handler of the state the Flow is in, and puts the Flow back when it does not
+  work on that state. So a state that `Step` or `Advance` moves to needs a handler.
+
 - Document the whole SDK. Every exported item has a comment that says what it is
   for, and every function and options type shows an example. The package page has
   an overview and runnable examples, and the README is now a front page for the

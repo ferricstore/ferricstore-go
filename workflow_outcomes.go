@@ -3,6 +3,7 @@ package ferricstore
 import (
 	"context"
 	"errors"
+	"slices"
 )
 
 // handledJob is what a workflow handler returned for one job.
@@ -21,6 +22,41 @@ func (w *WorkflowWorker) invoke(ctx context.Context, job *heldJob, stateName str
 	}}
 	handled.outcome, handled.err = invokeWorkflowHandler(handler, ctx, handled.context)
 	return handled
+}
+
+// handlerFor returns the state that job is in and the handler of that state. The
+// handler is nil when the worker does not work on it. A claim for one state also
+// brings Flows whose lease ran out in any other, so the state that was asked for
+// does not say what to do.
+func (w *WorkflowWorker) handlerFor(job FlowRecord, asked string, states []string) (string, WorkflowHandler) {
+	state := job.RunState
+	if state == "" || state == asked || asked == "running" {
+		return asked, w.workflow.handlers[asked]
+	}
+	if !slices.Contains(states, state) {
+		return state, nil
+	}
+	return state, w.workflow.handlers[state]
+}
+
+// putBack lets a Flow wait in the state it is in, for a worker of that state. It
+// is a transition, as servers before ferricstore2 0.2.11 cannot release.
+func (w *WorkflowWorker) putBack(ctx context.Context, job FlowRecord, state string) (int, error) {
+	_, err := w.workflow.client.Transition(ctx, TransitionOptions{
+		ID:           job.ID,
+		FromState:    job.State,
+		ToState:      state,
+		LeaseToken:   job.LeaseToken,
+		FencingToken: job.FencingToken,
+		PartitionKey: job.PartitionKey,
+	})
+	if err != nil && leaseGone(err.Error()) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return 1, nil
 }
 
 // release returns the handler's wish to hand the Flow back, if that was it.

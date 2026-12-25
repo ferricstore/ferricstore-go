@@ -495,7 +495,9 @@ type CreateManyOptions struct {
 type ClaimDueOptions struct {
 	// Type is the kind of work to claim.
 	Type string
-	// State limits the claim to Flows of one state; empty takes every state.
+	// State limits the claim to Flows that wait in one state; empty takes every
+	// state. Flows whose lease ran out come from any state all the same: look at
+	// RunState before you work on one, or set ReclaimExpired to false.
 	State string
 	// States limits the claim to several states. Use it or State.
 	States []string
