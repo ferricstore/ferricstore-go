@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"sync"
@@ -291,8 +292,8 @@ func claimWithinLimit(ctx context.Context, client *Client, opt ClaimDueOptions) 
 		if calls > 1 {
 			continue
 		}
-		if limit := int(asInt64(refused.Details["limit"])); limit > 1 && limit < opt.Limit {
-			sizes = append(sizes, limit)
+		if limit := asInt64(refused.Details["limit"]); limit > 1 && limit <= math.MaxInt32 && limit < int64(opt.Limit) {
+			sizes = append(sizes, int(limit))
 		}
 		if opt.Limit > 1 {
 			sizes = append(sizes, 1)
