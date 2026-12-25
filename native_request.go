@@ -95,7 +95,6 @@ func (e *NativeExecutor) requestWithoutSessionGateWithOptions(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	useDefaultWriteTimeout := !budget.disableDefault
 	if timeout := nativeEffectiveTimeout(e.opts.Timeout, budget); timeout > 0 {
 		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > timeout {
 			var cancel context.CancelFunc
@@ -113,7 +112,7 @@ func (e *NativeExecutor) requestWithoutSessionGateWithOptions(
 		if contextErr := requestContextError(ctx); contextErr != nil {
 			return nil, contextErr
 		}
-		value, err, retryable := e.requestOnce(ctx, opcode, laneID, payload, flags, useDefaultWriteTimeout, capable)
+		value, err, retryable := e.requestOnce(ctx, opcode, laneID, payload, flags, budget, capable)
 		if err == nil {
 			return value, nil
 		}
@@ -239,7 +238,7 @@ func (e *NativeExecutor) requestOnce(
 	laneID uint32,
 	payload any,
 	flags byte,
-	useDefaultWriteTimeout bool,
+	budget nativeRequestBudget,
 	capable func(*NativeExecutor) bool,
 ) (any, error, bool) {
 	if ctx == nil {
@@ -250,6 +249,10 @@ func (e *NativeExecutor) requestOnce(
 	}
 	if err := e.ensureConnectedLocked(ctx); err != nil {
 		return nil, markCommandNotSent(err), isNativeReconnectableTransportError(err)
+	}
+	laneID, giveBack := e.waitingLane(laneID, budget)
+	if giveBack != nil {
+		defer giveBack()
 	}
 	if laneID == nativeAutoLaneID {
 		laneID = e.nextDataLane()
@@ -264,7 +267,7 @@ func (e *NativeExecutor) requestOnce(
 	if conn == nil {
 		return nil, markCommandNotSent(errNativeConnectionUnavailable), true
 	}
-	return e.requestOnceOnConnection(ctx, opcode, laneID, payload, flags, conn, useDefaultWriteTimeout)
+	return e.requestOnceOnConnection(ctx, opcode, laneID, payload, flags, conn, !budget.disableDefault)
 }
 
 func (e *NativeExecutor) requestOnceOnConnection(ctx context.Context, opcode uint16, laneID uint32, payload any, flags byte, expected net.Conn, useDefaultWriteTimeout bool) (any, error, bool) {

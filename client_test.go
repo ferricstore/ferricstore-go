@@ -209,7 +209,7 @@ func TestCreateBuildsCommandDefaults(t *testing.T) {
 	}
 	want := []any{
 		"FLOW.CREATE", "flow-1", "TYPE", "order", "STATE", "created", "NOW", int64(100),
-		"PARTITION", "tenant:1", "PAYLOAD", []byte("payload"), "RUN_AT", int64(100),
+		"PARTITION", "tenant:1", "PAYLOAD", []byte("payload"),
 	}
 	assertCall(t, exec, want)
 }
@@ -569,7 +569,7 @@ func TestClaimDuePropagatesExecutorError(t *testing.T) {
 	}
 }
 
-func TestClaimDueDefaultsNow(t *testing.T) {
+func TestClaimDueLeavesTheTimeToTheServer(t *testing.T) {
 	exec := &fakeExecutor{value: []any{}}
 	client := NewClientWithExecutor(exec)
 
@@ -578,13 +578,8 @@ func TestClaimDueDefaultsNow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := exec.calls[0]
-	index := indexOf(got, "NOW")
-	if index < 0 || index+1 >= len(got) {
-		t.Fatalf("expected NOW in claim command, got %#v", got)
-	}
-	if asInt64(got[index+1]) <= 0 {
-		t.Fatalf("expected positive NOW, got %#v", got[index+1])
+	if got := exec.calls[0]; indexOf(got, "NOW") >= 0 {
+		t.Fatalf("a claim sent the time of this machine: %#v", got)
 	}
 }
 
@@ -678,7 +673,7 @@ func TestTransitionBuildsCommand(t *testing.T) {
 	want := []any{
 		"FLOW.TRANSITION", "flow-1", "running", "next",
 		"LEASE_TOKEN", "lease", "FENCING", int64(9), "NOW", int64(100),
-		"PARTITION", "tenant:1", "PAYLOAD", []byte("payload"), "RUN_AT", int64(100),
+		"PARTITION", "tenant:1", "PAYLOAD", []byte("payload"),
 	}
 	assertCall(t, exec, want)
 }

@@ -31,15 +31,8 @@ func (c *Client) Create(ctx context.Context, opt CreateOptions) (*FlowRecord, er
 	if state == "" {
 		state = "queued"
 	}
-	now := opt.NowMS
-	if now == 0 {
-		now = nowMS()
-	}
-	runAt := opt.RunAtMS
-	if runAt == 0 {
-		runAt = now
-	}
-	args := []any{"FLOW.CREATE", opt.ID, "TYPE", opt.Type, "STATE", state, "NOW", now}
+	args := []any{"FLOW.CREATE", opt.ID, "TYPE", opt.Type, "STATE", state}
+	appendTime(&args, "NOW", opt.NowMS)
 	appendOpt(&args, "PARTITION", opt.PartitionKey)
 	if err := c.appendEncoded(&args, "PAYLOAD", opt.Payload); err != nil {
 		return nil, err
@@ -47,7 +40,7 @@ func (c *Client) Create(ctx context.Context, opt CreateOptions) (*FlowRecord, er
 	appendOpt(&args, "PARENT_FLOW_ID", opt.ParentFlowID)
 	appendOpt(&args, "ROOT_FLOW_ID", opt.RootFlowID)
 	appendOpt(&args, "CORRELATION_ID", opt.CorrelationID)
-	appendOpt(&args, "RUN_AT", runAt)
+	appendTime(&args, "RUN_AT", opt.RunAtMS)
 	appendInt64Ptr(&args, "PRIORITY", opt.Priority)
 	appendBoolPtr(&args, "IDEMPOTENT", opt.Idempotent)
 	appendInt64Ptr(&args, "RETENTION_TTL_MS", opt.RetentionTTLMS)
@@ -194,7 +187,8 @@ func (c *Client) CreateMany(ctx context.Context, opt CreateManyOptions) ([]FlowR
 	if err != nil {
 		return nil, err
 	}
-	return recordsOrNil(value, c.codec, len(opt.Items))
+	records, err := recordsOrNil(value, c.codec, len(opt.Items))
+	return records, createdItemRefusals(opt.Items, err)
 }
 
 // EnqueueMany is [Client.CreateMany] for work that has no states of its own:
@@ -273,14 +267,8 @@ func (c *Client) Signal(ctx context.Context, opt SignalOptions) (any, error) {
 		appendOpt(&args, "IF_STATE", state)
 	}
 	appendOpt(&args, "TRANSITION_TO", opt.TransitionTo)
-	if opt.RunAtMS != 0 {
-		appendOpt(&args, "RUN_AT", opt.RunAtMS)
-	}
-	now := opt.NowMS
-	if now == 0 {
-		now = nowMS()
-	}
-	appendOpt(&args, "NOW", now)
+	appendTime(&args, "RUN_AT", opt.RunAtMS)
+	appendTime(&args, "NOW", opt.NowMS)
 	if err := c.appendNamedValues(&args, opt.NamedValues); err != nil {
 		return nil, err
 	}
@@ -319,18 +307,14 @@ func (c *Client) StartAndClaim(ctx context.Context, opt StartAndClaimOptions) (*
 	if leaseMS == 0 {
 		leaseMS = 30000
 	}
-	now := opt.NowMS
-	if now == 0 {
-		now = nowMS()
-	}
 	args := []any{
 		"FLOW.START_AND_CLAIM", opt.ID,
 		"TYPE", opt.Type,
 		"INITIAL_STATE", opt.InitialState,
 		"WORKER", opt.Worker,
 		"LEASE_MS", leaseMS,
-		"NOW", now,
 	}
+	appendTime(&args, "NOW", opt.NowMS)
 	appendOpt(&args, "PARTITION", opt.PartitionKey)
 	if err := c.appendEncoded(&args, "PAYLOAD", opt.Payload); err != nil {
 		return nil, err
@@ -433,10 +417,6 @@ func (c *Client) claimDue(ctx context.Context, opt ClaimDueOptions) (any, error)
 	if limit == 0 {
 		limit = 1
 	}
-	now := opt.NowMS
-	if now == 0 {
-		now = nowMS()
-	}
 	args := []any{"FLOW.CLAIM_DUE", opt.Type}
 	if len(opt.States) > 0 {
 		for _, state := range opt.States {
@@ -446,7 +426,7 @@ func (c *Client) claimDue(ctx context.Context, opt ClaimDueOptions) (any, error)
 		appendOpt(&args, "STATE", opt.State)
 	}
 	args = append(args, "WORKER", opt.Worker, "LEASE_MS", leaseMS, "LIMIT", limit)
-	appendOpt(&args, "NOW", now)
+	appendTime(&args, "NOW", opt.NowMS)
 	appendOpt(&args, "PARTITION", opt.PartitionKey)
 	if len(opt.PartitionKeys) > 0 {
 		args = append(args, "PARTITIONS", len(opt.PartitionKeys))
@@ -546,11 +526,8 @@ func (c *Client) reclaim(ctx context.Context, opt ReclaimOptions) (any, error) {
 	if limit == 0 {
 		limit = 1
 	}
-	now := opt.NowMS
-	if now == 0 {
-		now = nowMS()
-	}
-	args := []any{"FLOW.RECLAIM", opt.Type, "WORKER", opt.Worker, "LEASE_MS", leaseMS, "LIMIT", limit, "NOW", now}
+	args := []any{"FLOW.RECLAIM", opt.Type, "WORKER", opt.Worker, "LEASE_MS", leaseMS, "LIMIT", limit}
+	appendTime(&args, "NOW", opt.NowMS)
 	appendOpt(&args, "PARTITION", opt.PartitionKey)
 	if len(opt.PartitionKeys) > 0 {
 		args = append(args, "PARTITIONS", len(opt.PartitionKeys))

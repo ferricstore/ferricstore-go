@@ -92,8 +92,8 @@ func TestFlowMetadataKeysAreCanonicalizedOnTheWire(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []any{
-		"FLOW.TRANSITION", "flow", "queued", "ready", "LEASE_TOKEN", "lease", "FENCING", int64(0), "NOW", exec.calls[0][9],
-		"RUN_AT", exec.calls[0][11], "ATTRIBUTE_MERGE", "plan", "pro", "ATTRIBUTE_DELETE", "old_plan",
+		"FLOW.TRANSITION", "flow", "queued", "ready", "LEASE_TOKEN", "lease", "FENCING", int64(0),
+		"ATTRIBUTE_MERGE", "plan", "pro", "ATTRIBUTE_DELETE", "old_plan",
 		"STATE_META", "attempt", 1,
 	}
 	if !reflect.DeepEqual(exec.calls[0], want) {

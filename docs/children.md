@@ -86,9 +86,9 @@ handles a part that fails.
    parent in `WaitState` is one command, so a child cannot finish before the
    parent waits for it. That is why you return it, and do not call
    `SpawnChildren` and then a transition.
-2. Workers claim the children by their type, like any other Flow. A child always
-   starts in the state `queued`, so a queue worker can do it, or a workflow whose
-   first state is `queued`.
+2. Workers claim the children by their type, like any other Flow. A child starts
+   in the state `queued`, so a queue worker can do it. For a workflow whose first
+   state is another one, set the `State` of the `ChildSpec`.
 3. When the group is decided, the server moves the parent to `Success` or
    `Failure`, and a worker claims it there.
 4. `ChildResults` reads what each child returned.

@@ -101,6 +101,7 @@ type NativeExecutor struct {
 	maxResponseBytes     int
 	maxPipelineCommands  int
 	maxDataLanes         uint32
+	waitingLanes         nativeWaitingLanes
 	responseCodecs       nativeResponseCodecs
 	flowQuery            nativeFlowQueryContract
 	compactPubSubPublish bool
@@ -401,7 +402,8 @@ func (e *NativeExecutor) pipelineDetailedOnLane(ctx context.Context, commands []
 			return nil, fmt.Errorf("%s is connection-local and cannot be used in a pipeline", name)
 		}
 	}
-	ctx, cancel := nativeContextWithBudget(ctx, e.opts.Timeout, pipelineBlockingBudget(commands))
+	budget := pipelineBlockingBudget(commands)
+	ctx, cancel := nativeContextWithBudget(ctx, e.opts.Timeout, budget)
 	if cancel != nil {
 		defer cancel()
 	}
@@ -411,6 +413,10 @@ func (e *NativeExecutor) pipelineDetailedOnLane(ctx context.Context, commands []
 	defer e.sessionGate.readUnlock()
 	if err := e.ensureConnectedLocked(ctx); err != nil {
 		return nil, err
+	}
+	laneID, giveBack := e.waitingLane(laneID, budget)
+	if giveBack != nil {
+		defer giveBack()
 	}
 	if laneID == nativeAutoLaneID {
 		laneID = e.nextDataLane()

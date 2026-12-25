@@ -117,12 +117,6 @@ func TestV010ConvenienceQueriesRequirePartitionAndRejectUnrepresentableOptions(t
 			_, err := client.Failures(context.Background(), "any", ReadOptions{PartitionKey: "tenant-a"})
 			return err
 		}},
-		{name: "lineage rejects metadata", call: func(client *Client) error {
-			_, err := client.ByParent(context.Background(), "parent-1", ReadOptions{
-				PartitionKey: "tenant-a", Attributes: map[string]any{"tenant": "acme"},
-			})
-			return err
-		}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

@@ -160,16 +160,15 @@ nor when you deploy. Change the `v1` when the step itself becomes another one.
 External providers still need a stable idempotency key, because the process can
 stop after the card was charged and before the result reaches FerricStore.
 
-`Step` and `Advance` hold the Flow for 30 seconds from the moment they store
-something. That also shortens a longer `LeaseMS` of the worker, so extend the
-lease if the rest of the handler takes longer.
+A step holds the Flow for the `LeaseMS` of the worker, from the moment it stores
+something, and the worker extends that lease like any other.
 
 ### Without a workflow worker
 
 `Client.Step` does the same for a job you claimed yourself, and `Client.Advance`
 stores a move alone, for a step without a result. Claim with `IncludeState`, so
 that the job knows which state it was in; both return the job with its new
-tokens:
+tokens, and hold it for 30 seconds from then on:
 
 ```go
 claimed, err := client.ClaimJobs(ctx, ferricstore.ClaimDueOptions{
@@ -200,11 +199,9 @@ _, err = client.Complete(ctx, ferricstore.CompleteOptions{
 
 ### Clocks
 
-`Advance` and the storing half of `Step` take `NOW` from the client process wall
-clock. FerricStore evaluates the supplied `NOW` when it renews the lease; server
-time is not returned, and the SDK does not put it in place of your own. So keep the
-clocks of worker machines in step, and give `NowMS` yourself only in tests.
-`ferricstore2` uses its own clock and ignores the client's.
+The server's clock counts. The SDK sends no time of its own with a single command
+or a claim, unless you set `NowMS`, which is for tests. Only the `...Many` calls send
+your machine's time to FerricStore; `ferricstore2` uses its own clock always.
 
 A deadline that ends a request is a limit to your waiting; it does not prove that
 the change was not made. The SDK then reports `ErrDurableMutationUncertain`, and a

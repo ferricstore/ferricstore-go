@@ -23,6 +23,9 @@ func validatePolicyOptions(flowType string, opt PolicyOptions) error {
 	if err := validateMaxReleases(opt.MaxReleases); err != nil {
 		return err
 	}
+	if err := validatePolicyRetention(opt.RetentionTTLMS, opt.HistoryMaxEvents); err != nil {
+		return err
+	}
 	if opt.ExpectedGeneration != nil &&
 		(*opt.ExpectedGeneration < 0 || *opt.ExpectedGeneration > maxFlowPolicyGeneration) {
 		return fmt.Errorf(
@@ -79,6 +82,27 @@ func validatePolicyOptions(flowType string, opt PolicyOptions) error {
 				return fmt.Errorf("flow state %q: %w", state, err)
 			}
 		}
+		if err := validatePolicyRetention(policy.RetentionTTLMS, policy.HistoryMaxEvents); err != nil {
+			return fmt.Errorf("flow state %q: %w", state, err)
+		}
+		if policy.MaxRunning < 0 {
+			return fmt.Errorf("flow state %q: flow policy max running must be positive", state)
+		}
+		// The command has a text form and a map form, and no form takes both.
+		if policy.MaxRunning > 0 && (opt.RetentionTTLMS > 0 || opt.HistoryMaxEvents > 0) {
+			return errors.New("MaxRunning of a state and RetentionTTLMS or HistoryMaxEvents of the type " +
+				"need two calls: no server takes them together")
+		}
+	}
+	return nil
+}
+
+func validatePolicyRetention(ttlMS, historyMaxEvents int64) error {
+	if ttlMS < 0 {
+		return errors.New("flow policy retention milliseconds must be positive")
+	}
+	if historyMaxEvents < 0 {
+		return errors.New("flow policy history max events must be positive")
 	}
 	return nil
 }

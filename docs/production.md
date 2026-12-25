@@ -23,7 +23,7 @@ import (
 )
 
 func sendMail(ctx context.Context, job ferricstore.FlowRecord) error {
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second) // well below the lease
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second) // no mail takes longer
 	defer cancel()
 	slog.InfoContext(ctx, "sending", "job", job.ID)
 	return nil
@@ -40,7 +40,7 @@ func main() {
 
 	host, _ := os.Hostname() // the worker's name in the history
 	worker := ferricstore.NewQueueClient(client).Queue("production-mail").
-		Worker(host, sendMail, ferricstore.WorkerOptions{Concurrency: 16, BatchSize: 16, LeaseMS: 60_000})
+		Worker(host, sendMail, ferricstore.WorkerOptions{Concurrency: 16, BatchSize: 16})
 
 	stopping, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
@@ -66,9 +66,12 @@ func main() {
 }
 ```
 
-It goes on after an error of the server, which `RunForever` and `Start` do not:
-those return the first one, for a supervisor that starts the program again. Either
-way is fine; choose one.
+After the signal it finishes what it has and claims nothing new. `RunForever` and
+`Start` make the loop for you, and cancel the running handlers when their context
+ends. Both go on when the server was gone for a while: they ask again, first after
+100 milliseconds and later every five seconds, and tell your logger. They return an
+error when going on would not help: a wrong password, or a server that was never
+reached.
 
 Run workers as programs of their own, next to the web server and not inside its
 request handlers. The web server only creates Flows. Both agree on the names of
@@ -76,49 +79,51 @@ types and states, and on the codec.
 
 ## Leases
 
-A lease is how long a worker may hold a Flow before another one takes it. Too
-short, and slow work is done twice. Too long, and the work of a crashed worker
-waits.
+A lease is how long the server waits for a worker that says nothing, before it
+gives the Flow to another one. A worker extends the leases of all Flows it holds
+each third of that time, until their handlers are done. So `LeaseMS` does not limit
+how long a handler may take. It says how long the work of a crashed worker waits:
+30 seconds, unless you say otherwise.
 
-The time starts with the claim, for the whole batch. So with 32 jobs in a batch, 16
-at a time, and a handler that takes 10 seconds, the last job ends 20 seconds after
-the claim. Keep twice that as `LeaseMS`, and `BatchSize` no larger than
-`Concurrency` when handlers are slow.
+Take a longer one when the machines or the network pause for many seconds, and a
+shorter one when the work of a crashed worker must go on soon.
 
-The Go workers do not extend a lease while a handler runs. For work that takes
-minutes, keep a short lease and extend it yourself, so that a crash is noticed soon:
+When a lease runs out all the same, because the machine slept or was cut off, the
+slow worker's answer is refused with `ERR stale flow lease`. Nothing is wrong with
+the Flow: somebody else has it. The worker counts it in `Lost` and goes on.
+
+`LeaseRenewal: ferricstore.Bool(false)` turns this off. Then a Flow whose handler
+takes longer than `LeaseMS` goes to another worker, while the first one still works
+on it.
+
+A loop of your own, without a worker of this package, extends the lease itself:
 
 ```go
-encode := func(ctx context.Context, job ferricstore.FlowRecord) error {
-	ctx, giveUp := context.WithCancel(ctx)
-	defer giveUp()
-	go func() {
-		every := time.NewTicker(10 * time.Second) // a third of the lease
-		defer every.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-every.C:
-			}
-			_, err := client.ExtendLease(ctx, job.ID, job.LeaseToken, job.FencingToken, 30_000, job.PartitionKey)
-			if err != nil && strings.Contains(err.Error(), "stale flow lease") {
-				giveUp() // another worker has it now: stop the work
-				return
-			}
+jobs, err := client.ClaimDue(ctx, ferricstore.ClaimDueOptions{Type: "film", Worker: "encoder-1", LeaseMS: 30_000})
+if err != nil || len(jobs) == 0 {
+	return err
+}
+job := jobs[0]
+working, done := context.WithCancel(ctx)
+defer done()
+go func() {
+	every := time.NewTicker(10 * time.Second) // a third of the lease
+	defer every.Stop()
+	for {
+		select {
+		case <-working.Done():
+			return
+		case <-every.C:
 		}
-	}()
-	_, err := encodeVideo(ctx, job.Payload)
-	return err
-}
-films := queue.Worker("encoder-1", encode, ferricstore.WorkerOptions{Concurrency: 2, BatchSize: 2})
-if _, err := films.RunForever(ctx, time.Second); err != nil {
-	return err
-}
+		_, err := client.ExtendLease(working, job.ID, job.LeaseToken, job.FencingToken, 30_000, job.PartitionKey)
+		if err != nil && strings.Contains(err.Error(), "stale flow lease") {
+			done() // another worker has it now: stop the work
+			return
+		}
+	}
+}()
+_, err = encodeVideo(working, job.Payload)
 ```
-
-When a lease did run out, the slow worker's answer is refused with
-`ERR stale flow lease`. Nothing is wrong with the Flow: somebody else has it.
 
 ## Shutting down
 
@@ -201,7 +206,7 @@ The same holds for creating Flows. Use an id that says what the work is, and
 | Flows that wait | they grow when there are too few workers | a count, below |
 | failed Flows | each one is a customer without an answer | [`Client.Failures`](retries.md#failed-flows) |
 | `Retried` of the worker's result | a service you call is in trouble | log it, as above |
-| how long handlers take, next to `LeaseMS` | work is done twice when they come close | measure in the handler |
+| `Lost` of the worker's result | another worker took the Flow over: this machine was asleep or cut off, or its work is done twice | log it too |
 | `client.DroppedEvents()` | your program reads messages too slowly | only with Pub/Sub |
 
 ```go
@@ -235,8 +240,8 @@ of them. It is deprecated.
 
 - The address and the password come from outside the program, and the connection has
   [TLS](configuration.md#tls-with-your-own-authority) unless the network is yours alone.
-- `LeaseMS` is well above the slowest handler, or the handler extends it.
-- Every handler has a time limit of its own, below the lease.
+- Every handler has a time limit of its own. The worker extends its lease for as long
+  as it runs, so a handler that hangs keeps its Flow.
 - What a handler does outside has an idempotency key.
 - The [policy](retries.md#the-policy) of each type is installed by the deploy, with
   a state for a person where one has to look.

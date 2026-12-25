@@ -243,7 +243,7 @@ func TestIntegrationWorkflowWorkerRecoversStepStoppedBeforeCommit(t *testing.T) 
 	}
 
 	workerB := workflow.Worker("go-sdk-worker-b", []string{"charge"}, WorkerOptions{
-		BatchSize: 1, LeaseMS: 30_000, NowMS: now + durableStepLeaseMS + 1_000,
+		BatchSize: 1, LeaseMS: 30_000, NowMS: now + defaultLeaseMS + 1_000,
 		PartitionKey: partition, ReclaimExpired: Bool(true), ErrorPolicy: ErrorPolicyReturn,
 	})
 	result, err = runIntegrationWorkerUntilClaim(ctx, workerB)
@@ -266,7 +266,7 @@ func TestIntegrationWorkflowWorkerRecoversStepStoppedBeforeCommit(t *testing.T) 
 	if staleRuns != 0 {
 		t.Fatalf("stale worker A closure runs = %d; want 0", staleRuns)
 	}
-	completeReleasedWorkflow(t, ctx, workflow, partition, now+durableStepLeaseMS+2_000)
+	completeReleasedWorkflow(t, ctx, workflow, partition, now+defaultLeaseMS+2_000)
 }
 
 func TestIntegrationWorkflowWorkerUsesStableExternalIdempotencyAfterStop(t *testing.T) {
@@ -330,7 +330,7 @@ func TestIntegrationWorkflowWorkerUsesStableExternalIdempotencyAfterStop(t *test
 		t.Fatalf("worker A result = %#v, error = %v", result, err)
 	}
 	workerB := workflow.Worker("go-sdk-external-worker-b", []string{"charge"}, WorkerOptions{
-		BatchSize: 1, LeaseMS: 30_000, NowMS: now + durableStepLeaseMS + 1_000,
+		BatchSize: 1, LeaseMS: 30_000, NowMS: now + defaultLeaseMS + 1_000,
 		PartitionKey: partition, ReclaimExpired: Bool(true), ErrorPolicy: ErrorPolicyReturn,
 	})
 	if result, err := runIntegrationWorkerUntilClaim(ctx, workerB); err != nil || result.Claimed != 1 || result.Applied != 1 {
@@ -342,7 +342,7 @@ func TestIntegrationWorkflowWorkerUsesStableExternalIdempotencyAfterStop(t *test
 	if applied.Claim().RunState != "schedule_warning" {
 		t.Fatalf("external recovered claim = %#v", applied.Claim())
 	}
-	completeReleasedWorkflow(t, ctx, workflow, partition, now+durableStepLeaseMS+2_000)
+	completeReleasedWorkflow(t, ctx, workflow, partition, now+defaultLeaseMS+2_000)
 }
 
 func TestIntegrationWorkflowWorkerRecoversAfterCommittedResponseLoss(t *testing.T) {
@@ -398,7 +398,7 @@ func TestIntegrationWorkflowWorkerRecoversAfterCommittedResponseLoss(t *testing.
 		return CompleteWith(map[string]any{"done": true}), nil
 	})
 	workerB := workflowB.Worker("go-sdk-response-loss-worker-b", []string{"schedule_warning"}, WorkerOptions{
-		BatchSize: 1, LeaseMS: 30_000, NowMS: now + durableStepLeaseMS + 1_000,
+		BatchSize: 1, LeaseMS: 30_000, NowMS: now + defaultLeaseMS + 1_000,
 		PartitionKey: partition, ReclaimExpired: Bool(true), ErrorPolicy: ErrorPolicyReturn,
 	})
 	result, err = runIntegrationWorkerUntilClaim(ctx, workerB)

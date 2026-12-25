@@ -40,7 +40,7 @@ Default behavior matches the Python SDK for normal client usage: one native prot
 | `cancel` | `Cancel` | Covered |
 | `cancel_many` | `CancelMany` | Covered |
 | `rewind` | `Rewind` | Covered |
-| `get` | `Get` | Covered |
+| `get`, `get(payload=True)` | `Get`, `GetWithPayload` | Covered |
 | `list` | `List` | Covered |
 | `search` | `Search` | Covered |
 | `stats` | `Stats` | Covered |
@@ -111,6 +111,7 @@ Default behavior matches the Python SDK for normal client usage: one native prot
 | workflow `state` handlers | `Workflow.State` | Covered |
 | workflow state mode policy | `Workflow.State(..., FlowStatePolicy{Mode: ...})`, `Workflow.InstallPolicy` | Covered |
 | workflow `start_flow`/`enqueue` | `Workflow.Start` | Covered |
+| workers renew their leases, `lost`, `claim_values` | `WorkerOptions.LeaseRenewal`, `Lost`, `WorkerOptions.ClaimValues` | Covered |
 | workflow worker `run_once` | `WorkflowWorker.RunOnce` | Covered |
 | workflow `run`, `start`, `join`, `stop` | `RunForever`, `Start`, handle `Join`/`Stop`/`Stats` | Covered |
 | async Python SDK | Not applicable | Go uses goroutines and blocking calls |

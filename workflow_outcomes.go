@@ -75,6 +75,38 @@ func (h handledJob) release() (ReleaseResult, bool) {
 	return release, ok
 }
 
+// settle stores what the handler decided and reports whether the server took it.
+// Something that cannot be stored fails the Flow and says so there: the work is
+// done, and doing it again would end the same way.
+func (w *WorkflowWorker) settle(ctx context.Context, handled handledJob, errorPolicy ErrorPolicy, settled *settlement) bool {
+	if handled.err != nil && errorPolicy == ErrorPolicyReturn && handled.context.uncertainty() == nil {
+		settled.handlerFailed(handled.err)
+		return false
+	}
+	traced, trace := traceSends(ctx)
+	err := w.applyHandled(traced, handled, errorPolicy)
+	if trace.refusedHere(err) && handled.context.uncertainty() == nil {
+		if errorPolicy == ErrorPolicyReturn {
+			settled.handlerFailed(err)
+			return false
+		}
+		claim := claimedItem(handled.context.currentJob())
+		err = w.workflow.client.failHeld(ctx, claim, &unstorableOutcomeError{cause: err})
+	}
+	settled.refused(err)
+	return err == nil
+}
+
+// unstorableOutcomeError is what a Flow keeps when what its handler returned
+// could not be sent.
+type unstorableOutcomeError struct{ cause error }
+
+func (e *unstorableOutcomeError) Error() string {
+	return "what the handler returned cannot be stored: " + e.cause.Error()
+}
+
+func (e *unstorableOutcomeError) Unwrap() error { return e.cause }
+
 func (w *WorkflowWorker) apply(
 	ctx context.Context,
 	job FlowRecord,
@@ -102,23 +134,9 @@ func (w *WorkflowWorker) applyHandled(ctx context.Context, handled handledJob, e
 			return err
 		}
 		if errorPolicy == ErrorPolicyFail {
-			_, failErr := w.workflow.client.Fail(ctx, FailOptions{
-				ID:           job.ID,
-				LeaseToken:   job.LeaseToken,
-				FencingToken: job.FencingToken,
-				PartitionKey: job.PartitionKey,
-				Error:        errorPayload(err),
-			})
-			return failErr
+			return w.workflow.client.failHeld(ctx, claimedItem(job), err)
 		}
-		_, retryErr := w.workflow.client.Retry(ctx, RetryOptions{
-			ID:           job.ID,
-			LeaseToken:   job.LeaseToken,
-			FencingToken: job.FencingToken,
-			PartitionKey: job.PartitionKey,
-			Error:        errorPayload(err),
-		})
-		return retryErr
+		return w.workflow.client.retryHeld(ctx, claimedItem(job), err)
 	}
 	outcome, err = workflowOutcomeValue(outcome)
 	if err != nil {

@@ -187,6 +187,9 @@ func buildNativePop(name string, opcode uint16, args []any) (nativeCommand, bool
 }
 
 func buildNativeZAdd(args []any) (nativeCommand, bool, error) {
+	if len(args) > 1 && !nativeNumericValue(args[1]) {
+		return nativeCommand{}, false, nil // options such as NX travel as text
+	}
 	if len(args) < 3 || len(args)%2 == 0 {
 		return nativeCommand{}, true, errors.New("ZADD requires key and score/member pairs")
 	}

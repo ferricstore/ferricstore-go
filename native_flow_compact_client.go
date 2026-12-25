@@ -43,7 +43,7 @@ func (c *Client) tryCreateManyNativeCompact(ctx context.Context, opt CreateManyO
 		return nil, true, err
 	}
 	records, err := recordsOrNil(value, c.codec, len(opt.Items))
-	return records, true, err
+	return records, true, createdItemRefusals(opt.Items, err)
 }
 
 func createManyCompactCodecEligible(codec Codec, items []CreateItem) bool {
@@ -185,7 +185,7 @@ func (c *Client) tryCompleteManyNativeCompact(ctx context.Context, opt CompleteM
 		return nil, true, err
 	}
 	records, err := recordsOrNil(value, c.codec, len(opt.Items))
-	return records, true, err
+	return records, true, completedItemRefusals(opt.Items, err)
 }
 
 // compactCompleteManyPayload builds the compact FLOW.COMPLETE_MANY body for

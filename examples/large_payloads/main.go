@@ -60,18 +60,12 @@ func run(ctx context.Context, client *ferricstore.Client) error {
 		}
 	}
 
-	// Outside a worker, a read names a large payload's reference; ValueMGet reads it.
-	record, err := client.Get(ctx, "doc-1", "", nil)
+	// Outside a worker, GetWithPayload brings the whole payload, and the result.
+	record, err := client.GetWithPayload(ctx, "doc-1", "", nil)
 	if err != nil || record == nil {
 		return fmt.Errorf("read doc-1: %w", err)
 	}
-	if record.Payload == nil && record.PayloadRef != "" {
-		values, err := client.ValueMGet(ctx, []string{record.PayloadRef}, ferricstore.Int64(16<<20))
-		if err != nil {
-			return err
-		}
-		fmt.Printf("doc-1 read by reference: %d bytes\n", len(body(values[0])))
-	}
+	fmt.Printf("doc-1 read whole: %d bytes\n", len(body(record.Payload)))
 	return nil
 }
 

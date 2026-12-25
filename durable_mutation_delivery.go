@@ -75,6 +75,7 @@ func knownDurableRejectionMessage(value any) bool {
 		"err stale lease",
 		"err stale token",
 		"err wrong state",
+		"err flow wrong state",
 		"err flow not found",
 		"err flow does not exist",
 		"err wrong number of arguments",
@@ -90,6 +91,9 @@ func knownDurableRejectionMessage(value any) bool {
 
 func knownDurableRejectionCode(value any) bool {
 	code := strings.ToLower(asString(value))
+	if _, refused := governanceReasons[strings.ToUpper(code)]; refused {
+		return true
+	}
 	switch code {
 	case "auth", "unauthenticated", "unauthorized", "noperm", "forbidden",
 		"bad_request", "invalid_command", "invalid_request", "not_found",

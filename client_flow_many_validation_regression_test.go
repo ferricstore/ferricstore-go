@@ -73,7 +73,7 @@ func TestFlowManyMutationsRejectInvalidItemsBeforeCodecOrTransport(t *testing.T)
 		{name: "transition missing lease", call: func(client *Client) error {
 			items := fenced()
 			items[0].LeaseToken = ""
-			_, err := client.TransitionMany(context.Background(), TransitionManyOptions{PartitionKey: "tenant", FromState: "queued", ToState: "ready", Items: items, Payload: "payload"})
+			_, err := client.TransitionMany(context.Background(), TransitionManyOptions{PartitionKey: "tenant", FromState: "running", ToState: "ready", Items: items, Payload: "payload"})
 			return err
 		}},
 		{name: "retry missing lease", call: func(client *Client) error {

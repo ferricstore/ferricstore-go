@@ -17,11 +17,19 @@ import (
 //	// Send the e-mails here, then:
 //	_, err = client.CompleteMany(ctx, ferricstore.CompleteManyOptions{Items: jobs, Result: "sent"})
 //
-// One lease that ran out refuses every Flow of its partition: none of them is
-// completed. If the options name no common PartitionKey, the error then is a
-// decoding error that does not give the reason. To complete the others and
-// learn which one was refused, use [Client.CompleteAndClaim]. An empty list of
-// items does nothing.
+// Without Independent, one lease that ran out refuses every Flow of its
+// partition: none of them is completed. With Independent the others are, and a
+// [CompleteItemsError] names the refused ones:
+//
+//	_, err := client.CompleteMany(ctx, ferricstore.CompleteManyOptions{
+//		Items: jobs, Independent: ferricstore.Bool(true),
+//	})
+//	var refused *ferricstore.CompleteItemsError
+//	if errors.As(err, &refused) {
+//		slog.Warn("other workers took over some jobs", "jobs", len(refused.Failures))
+//	}
+//
+// An empty list of items does nothing.
 func (c *Client) CompleteMany(ctx context.Context, opt CompleteManyOptions) ([]FlowRecord, error) {
 	if len(opt.Items) == 0 {
 		return nil, nil
@@ -56,7 +64,8 @@ func (c *Client) CompleteMany(ctx context.Context, opt CompleteManyOptions) ([]F
 	if err != nil {
 		return nil, err
 	}
-	return recordsOrNil(value, c.codec, len(opt.Items))
+	records, err := recordsOrNil(value, c.codec, len(opt.Items))
+	return records, completedItemRefusals(opt.Items, err)
 }
 
 // TransitionMany moves a batch of claimed Flows to another state in one
@@ -74,8 +83,9 @@ func (c *Client) CompleteMany(ctx context.Context, opt CompleteManyOptions) ([]F
 //		FromState: "running", ToState: "packed", Items: packed,
 //	})
 //
-// Every item needs a lease token. To move Flows that wait and that nobody
-// holds, call [Client.Transition] for each.
+// Flows that wait, and that nobody holds, need no LeaseToken: name the state
+// they wait in as FromState. The fencing token is always checked; [Client.Get]
+// and [Client.List] return it.
 func (c *Client) TransitionMany(ctx context.Context, opt TransitionManyOptions) ([]FlowRecord, error) {
 	if len(opt.Items) == 0 {
 		return nil, nil
@@ -106,7 +116,8 @@ func (c *Client) TransitionMany(ctx context.Context, opt TransitionManyOptions) 
 	if err != nil {
 		return nil, err
 	}
-	return recordsOrNil(value, c.codec, len(opt.Items))
+	records, err := recordsOrNil(value, c.codec, len(opt.Items))
+	return records, fencedItemRefusals("FLOW.TRANSITION_MANY", opt.Items, err)
 }
 
 // RetryMany puts a batch of claimed Flows back for another attempt, like
@@ -146,7 +157,8 @@ func (c *Client) RetryMany(ctx context.Context, opt RetryManyOptions) ([]FlowRec
 	if err != nil {
 		return nil, err
 	}
-	return recordsOrNil(value, c.codec, len(opt.Items))
+	records, err := recordsOrNil(value, c.codec, len(opt.Items))
+	return records, claimedItemRefusals("FLOW.RETRY_MANY", opt.Items, err)
 }
 
 // FailMany ends a batch of claimed Flows as failed, like [Client.Fail] for
@@ -186,7 +198,8 @@ func (c *Client) FailMany(ctx context.Context, opt FailManyOptions) ([]FlowRecor
 	if err != nil {
 		return nil, err
 	}
-	return recordsOrNil(value, c.codec, len(opt.Items))
+	records, err := recordsOrNil(value, c.codec, len(opt.Items))
+	return records, claimedItemRefusals("FLOW.FAIL_MANY", opt.Items, err)
 }
 
 // CancelMany ends a batch of waiting Flows that nobody wants any more, like
@@ -224,7 +237,8 @@ func (c *Client) CancelMany(ctx context.Context, opt CancelManyOptions) ([]FlowR
 	if err != nil {
 		return nil, err
 	}
-	return recordsOrNil(value, c.codec, len(opt.Items))
+	records, err := recordsOrNil(value, c.codec, len(opt.Items))
+	return records, fencedItemRefusals("FLOW.CANCEL_MANY", opt.Items, err)
 }
 
 // RunStepsMany writes Flows that are already done: it creates them, takes each

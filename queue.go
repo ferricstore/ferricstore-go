@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 )
@@ -173,9 +174,10 @@ const (
 //		LeaseMS:     120_000, // a video takes up to two minutes
 //	}
 //
-// The whole batch must be done within LeaseMS, waiting included, because a
-// worker does not extend its leases: for work that takes minutes keep BatchSize
-// no larger than Concurrency.
+// While it works, the worker extends the leases of all Flows it holds, so the
+// work may take longer than LeaseMS. Flows that wait for a free handler are held
+// too: for work that takes minutes keep BatchSize no larger than Concurrency, so
+// that other workers can take them.
 type WorkerOptions struct {
 	// State is the state to claim from; empty means the State of the [Queue]. A
 	// workflow worker takes its states from [Workflow.Worker] instead.
@@ -190,10 +192,14 @@ type WorkerOptions struct {
 	PartitionKeys []string
 	// BatchSize is the most Flows to claim at a time; 0 means 10.
 	BatchSize int
-	// LeaseMS is how long the worker holds a claimed batch, in milliseconds; 0
-	// means 30,000. Another worker may take a Flow that is not finished by
-	// then.
+	// LeaseMS is how long a Flow stays with a worker that has died, in
+	// milliseconds; 0 means 30,000. A living worker extends the leases each
+	// third of this time.
 	LeaseMS int64
+	// LeaseRenewal set to false lets the leases run out while handlers work, so
+	// that another worker takes a Flow that is not finished after LeaseMS. nil
+	// means true.
+	LeaseRenewal *bool
 	// NowMS replaces the client's clock, for tests. Leave it 0 in a service:
 	// the worker would claim as of that one moment for ever. ferricstore2
 	// ignores it.
@@ -209,9 +215,17 @@ type WorkerOptions struct {
 	// ClaimPayload asks for the payload with the claim. A worker gets it either
 	// way, so you need not set this.
 	ClaimPayload bool
+	// ClaimValues are the names of the named values to get with each Flow, for
+	// [WorkflowContext.Value] and the Values of the job. A Flow without one of
+	// them is claimed all the same.
+	ClaimValues []string
 	// ErrorPolicy says what happens when a handler returns an error; the
 	// default tries again.
 	ErrorPolicy ErrorPolicy
+	// Logger is told what the worker could cope with by itself: a Flow that
+	// another worker took over, a server that was gone for a while. nil means
+	// [slog.Default].
+	Logger *slog.Logger
 	// PreferPartitions are the partitions to take Flows from first, the best
 	// first, for example those whose data this machine has in memory. The
 	// others follow once these have none due. At most 16, each one the worker
@@ -230,6 +244,11 @@ func snapshotWorkerOptions(opts WorkerOptions) WorkerOptions {
 	opts.States = append([]string(nil), opts.States...)
 	opts.PartitionKeys = append([]string(nil), opts.PartitionKeys...)
 	opts.PreferPartitions = append([]string(nil), opts.PreferPartitions...)
+	opts.ClaimValues = append([]string(nil), opts.ClaimValues...)
+	if opts.LeaseRenewal != nil {
+		value := *opts.LeaseRenewal
+		opts.LeaseRenewal = &value
+	}
 	if opts.ReclaimExpired != nil {
 		value := *opts.ReclaimExpired
 		opts.ReclaimExpired = &value
@@ -256,6 +275,10 @@ type QueueWorkerResult struct {
 	ClaimCalls int
 	// Released is how many it handed back without counting an attempt.
 	Released int
+	// Lost is how many were no longer its own when it was done with them, as
+	// another worker had taken them over or somebody had cancelled them. Their
+	// work may be done twice.
+	Lost int
 }
 
 // QueueWorker claims Flows of one type and runs a handler for each. Make one
@@ -283,124 +306,68 @@ type QueueWorker struct {
 //	}
 //	fmt.Println(done.Completed, "done,", done.Retried, "to try again")
 //
-// The error is a claim or a settlement that failed, not the error of a handler:
-// that is kept with the Flow. "ERR stale flow lease" means that a Flow took
-// longer than LeaseMS and may be done a second time.
+// The error is a claim or a settlement that the server refused, not the error of
+// a handler: that is kept with the Flow. It comes after all Flows of the batch
+// had their turn. A Flow that another worker took over is no error, but counted
+// as Lost.
 func (w *QueueWorker) RunOnce(ctx context.Context) (QueueWorkerResult, error) {
-	return w.runOnce(ctx, nil)
+	result, done := w.runOnce(ctx, nil)
+	return result, done.err
 }
 
-func (w *QueueWorker) runOnce(ctx context.Context, drain *workerDrain) (QueueWorkerResult, error) {
+func (w *QueueWorker) runOnce(ctx context.Context, drain *workerDrain) (QueueWorkerResult, turn) {
 	if w.Handler == nil {
-		return QueueWorkerResult{}, errors.New("queue worker handler is nil")
+		return QueueWorkerResult{}, turn{err: errors.New("queue worker handler is nil")}
 	}
-	opts := w.Options
-	if err := validateWorkerOptions(opts); err != nil {
-		return QueueWorkerResult{}, err
-	}
-	if opts.BatchSize == 0 {
-		opts.BatchSize = 10
-	}
-	if opts.Concurrency == 0 {
-		opts.Concurrency = 1
-	}
-	var payload *bool
-	if opts.ClaimPayload {
-		payload = Bool(true)
-	}
-	jobs, err := w.client.ClaimDue(ctx, ClaimDueOptions{
-		Type:             w.Type,
-		State:            opts.State,
-		States:           opts.States,
-		Worker:           w.Worker,
-		PartitionKey:     opts.PartitionKey,
-		PartitionKeys:    opts.PartitionKeys,
-		LeaseMS:          opts.LeaseMS,
-		Limit:            opts.BatchSize,
-		NowMS:            opts.NowMS,
-		ReclaimExpired:   opts.ReclaimExpired,
-		ReclaimRatio:     opts.ReclaimRatio,
-		Payload:          payload,
-		PreferPartitions: opts.claimPreference(),
-		PreferWindowMS:   opts.PreferWindowMS,
-	})
+	opts, err := w.Options.withDefaults()
 	if err != nil {
-		return QueueWorkerResult{ClaimCalls: 1}, err
+		return QueueWorkerResult{}, turn{err: err}
 	}
-	result := QueueWorkerResult{Claimed: len(jobs), ClaimCalls: 1}
-	if len(jobs) == 0 {
-		return result, nil
+	claim := opts.claim(w.Type, w.Worker)
+	claim.State, claim.States = opts.State, opts.States
+	jobs, calls, err := claimWithinLimit(ctx, w.client, claim)
+	result := QueueWorkerResult{Claimed: len(jobs), ClaimCalls: calls}
+	if err != nil || len(jobs) == 0 {
+		return result, turn{err: err}
 	}
+	var settled settlement
 	var mu sync.Mutex
-	var firstErr error
 	successfulJobs := make(chan ClaimedItem, len(jobs))
-	recordErr := func(err error) {
-		if err == nil {
+	count := func(counter *int, err error) {
+		if err != nil {
+			settled.refused(err)
 			return
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		if firstErr == nil || (isOnlyContextError(firstErr) && !isOnlyContextError(err)) {
-			firstErr = err
-		}
-	}
-	count := func(counter *int, by int, err error) {
-		recordErr(err)
-		mu.Lock()
-		defer mu.Unlock()
-		*counter += by
+		*counter++
 	}
 	settle := func(job FlowRecord, handlerErr error) {
-		if handlerErr == nil {
+		outcome, release := releaseOutcome(handlerErr)
+		switch {
+		case handlerErr == nil:
 			successfulJobs <- claimedItem(job)
-			return
+		case release:
+			settled.gaveBack(releaseClaims(ctx, w.client, []ClaimedItem{claimedItem(job)}, outcome))
+		case opts.ErrorPolicy == ErrorPolicyReturn:
+			settled.handlerFailed(handlerErr)
+		case opts.ErrorPolicy == ErrorPolicyFail:
+			count(&result.Failed, w.client.failHeld(ctx, claimedItem(job), handlerErr))
+		default:
+			count(&result.Retried, w.client.retryHeld(ctx, claimedItem(job), handlerErr))
 		}
-		if outcome, ok := releaseOutcome(handlerErr); ok {
-			released, err := releaseClaims(ctx, w.client, []ClaimedItem{claimedItem(job)}, outcome)
-			count(&result.Released, released, err)
-			return
-		}
-		if opts.ErrorPolicy == ErrorPolicyReturn {
-			recordErr(handlerErr)
-			return
-		}
-		if opts.ErrorPolicy == ErrorPolicyFail {
-			_, err := w.client.Fail(ctx, FailOptions{
-				ID:           job.ID,
-				LeaseToken:   job.LeaseToken,
-				FencingToken: job.FencingToken,
-				PartitionKey: job.PartitionKey,
-				Error:        errorPayload(handlerErr),
-			})
-			if err != nil {
-				recordErr(err)
-				return
-			}
-			count(&result.Failed, 1, nil)
-			return
-		}
-		_, err := w.client.Retry(ctx, RetryOptions{
-			ID:           job.ID,
-			LeaseToken:   job.LeaseToken,
-			FencingToken: job.FencingToken,
-			PartitionKey: job.PartitionKey,
-			Error:        errorPayload(handlerErr),
-		})
-		if err != nil {
-			recordErr(err)
-			return
-		}
-		count(&result.Retried, 1, nil)
 	}
 	batch := &heldBatch{
-		drain: drain,
+		drain:   drain,
+		leaseMS: opts.renewedLeaseMS(),
+		extend:  w.client.keepClaim(opts.leaseMS()),
+		onLost:  settled.refused,
 		handle: func(ctx context.Context, job *heldJob) func() {
 			handlerErr := invokeQueueHandler(w.Handler, ctx, job.record)
 			return func() { settle(job.record, handlerErr) }
 		},
 		release: func(claims []ClaimedItem, outcome ReleaseResult) {
-			released, err := releaseDrainClaims(ctx, w.client, claims, outcome)
-			count(&result.Released, released, err)
+			settled.gaveBack(releaseDrainClaims(ctx, w.client, claims, outcome))
 		},
 	}
 	batch.hold(jobs)
@@ -412,20 +379,59 @@ func (w *QueueWorker) runOnce(ctx context.Context, drain *workerDrain) (QueueWor
 	for {
 		completions, open := nextQueueCompletionBatch(successfulJobs, opts.BatchSize)
 		if len(completions) > 0 {
-			if err := w.completeSuccessfulJobs(ctx, completions); err != nil {
+			completed, err := w.completeSuccessfulJobs(ctx, completions, &settled)
+			result.Completed += completed
+			if err != nil {
 				completionErrors = append(completionErrors, err)
-			} else {
-				result.Completed += len(completions)
 			}
 		}
 		if !open {
 			break
 		}
 	}
-	mu.Lock()
-	workerErr := firstErr
-	mu.Unlock()
-	return result, errors.Join(workerErr, errors.Join(completionErrors...))
+	done := turn{claimed: len(jobs)}
+	result.Lost, result.Released, done.err, done.final = settled.outcome(opts.Logger, w.Worker)
+	if len(completionErrors) > 0 {
+		done.err = errors.Join(append([]error{done.err}, completionErrors...)...)
+	}
+	return result, done
+}
+
+// withDefaults checks the options and fills in those that were left out.
+func (opts WorkerOptions) withDefaults() (WorkerOptions, error) {
+	if err := validateWorkerOptions(opts); err != nil {
+		return opts, err
+	}
+	if opts.BatchSize == 0 {
+		opts.BatchSize = 10
+	}
+	if opts.Concurrency == 0 {
+		opts.Concurrency = 1
+	}
+	return opts, nil
+}
+
+// claim returns the claim of a worker with these options, without its states.
+func (opts WorkerOptions) claim(flowType, worker string) ClaimDueOptions {
+	var payload *bool
+	if opts.ClaimPayload {
+		payload = Bool(true)
+	}
+	return ClaimDueOptions{
+		Type:             flowType,
+		Worker:           worker,
+		PartitionKey:     opts.PartitionKey,
+		PartitionKeys:    opts.PartitionKeys,
+		LeaseMS:          opts.LeaseMS,
+		Limit:            opts.BatchSize,
+		NowMS:            opts.NowMS,
+		ReclaimExpired:   opts.ReclaimExpired,
+		ReclaimRatio:     opts.ReclaimRatio,
+		Payload:          payload,
+		Values:           opts.ClaimValues,
+		PreferPartitions: opts.claimPreference(),
+		PreferWindowMS:   opts.PreferWindowMS,
+	}
 }
 
 func validateWorkerOptions(opts WorkerOptions) error {
@@ -505,10 +511,10 @@ func nextQueueCompletionBatch(successes <-chan ClaimedItem, maxSize int) ([]Clai
 	return batch, true
 }
 
-func (w *QueueWorker) completeSuccessfulJobs(ctx context.Context, jobs []ClaimedItem) error {
-	if len(jobs) == 0 {
-		return nil
-	}
+// completeSuccessfulJobs completes jobs whose handler returned nil and returns
+// how many the server took. Those that are no longer the worker's are counted in
+// settled, and any other refusal is returned.
+func (w *QueueWorker) completeSuccessfulJobs(ctx context.Context, jobs []ClaimedItem, settled *settlement) (int, error) {
 	if len(jobs) == 1 {
 		job := jobs[0]
 		_, err := w.client.Complete(ctx, CompleteOptions{
@@ -517,12 +523,65 @@ func (w *QueueWorker) completeSuccessfulJobs(ctx context.Context, jobs []Claimed
 			FencingToken: job.FencingToken,
 			PartitionKey: job.PartitionKey,
 		})
-		return err
+		switch {
+		case err == nil:
+			return 1, nil
+		case leaseGone(err.Error()):
+			settled.refused(err)
+			return 0, nil
+		default:
+			return 0, err
+		}
 	}
-	_, err := w.client.CompleteMany(ctx, CompleteManyOptions{
-		Items: jobs,
+	_, err := w.client.CompleteMany(ctx, CompleteManyOptions{Items: jobs, Independent: Bool(true)})
+	if err == nil {
+		return len(jobs), nil
+	}
+	var refused *CompleteItemsError
+	if !errors.As(err, &refused) {
+		return 0, err
+	}
+	var kept []CompleteItemFailure
+	for _, failure := range refused.Failures {
+		if leaseGone(failure.Message) {
+			settled.refused(errors.New(failure.Message))
+		} else {
+			kept = append(kept, failure)
+		}
+	}
+	completed := len(jobs) - len(refused.Failures)
+	if len(kept) == 0 {
+		return completed, nil
+	}
+	return completed, &CompleteItemsError{Failures: kept}
+}
+
+// failHeld ends a Flow that a worker holds as failed, and keeps the error.
+func (c *Client) failHeld(ctx context.Context, job ClaimedItem, reason error) error {
+	return withStorableError(ctx, reason, func(ctx context.Context, payload any) error {
+		_, err := c.Fail(ctx, FailOptions{
+			ID:           job.ID,
+			LeaseToken:   job.LeaseToken,
+			FencingToken: job.FencingToken,
+			PartitionKey: job.PartitionKey,
+			Error:        payload,
+		})
+		return err
 	})
-	return err
+}
+
+// retryHeld has a Flow that a worker holds tried again, and keeps the error.
+func (c *Client) retryHeld(ctx context.Context, job ClaimedItem, reason error) error {
+	return withStorableError(ctx, reason, func(ctx context.Context, payload any) error {
+		_, err := c.Retry(ctx, RetryOptions{
+			ID:           job.ID,
+			LeaseToken:   job.LeaseToken,
+			FencingToken: job.FencingToken,
+			PartitionKey: job.PartitionKey,
+			Error:        payload,
+		})
+		return err
+	})
 }
 
 func errorPayload(err error) map[string]string {

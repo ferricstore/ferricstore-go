@@ -87,11 +87,16 @@ func buildFlowPolicySetNative(args []any) (nativeCommand, bool, error) {
 		idx += 2
 	}
 
+	if len(retention) > 0 {
+		// Servers take the retention of a type only in the text form.
+		command, err := commandExecNativeCommand("FLOW.POLICY.SET", args)
+		if _, cas := payload["expected_generation"]; cas {
+			command.replayPolicy = nativeReplayNever
+		}
+		return command, true, err
+	}
 	if len(retry) > 0 {
 		payload["retry"] = retry
-	}
-	if len(retention) > 0 {
-		payload["retention"] = retention
 	}
 	if len(states) > 0 {
 		payload["states"] = states
@@ -149,6 +154,11 @@ func putFlowPolicyOption(payload, policy, retry, retention map[string]any, token
 			return err
 		}
 		policy["mode"] = mode
+	case "GOVERNANCE":
+		if !stateScoped {
+			return errors.New("ERR flow governance is state-level only")
+		}
+		policy["governance"] = value
 	case "RETENTION_TTL", "RETENTION_TTL_MS":
 		retention["ttl_ms"] = value
 	case "HISTORY_MAX_EVENTS":

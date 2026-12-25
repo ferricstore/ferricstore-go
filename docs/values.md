@@ -99,23 +99,22 @@ You need not do anything: a worker always gets the whole payload. The server kee
 one above 64 KiB on its disk, and the client fetches it with one more request for
 each batch.
 
-Outside a worker, a read leaves a large payload out and says where it is:
+Outside a worker, `GetWithPayload` does the same for one Flow. It also brings the
+result, or the error, of a Flow that has ended:
 
 ```go
-record, err := client.Get(ctx, "handbook", "", nil)
+record, err := client.GetWithPayload(ctx, "handbook", "", nil)
 if err != nil {
 	return err
 }
-if record != nil && record.Payload == nil && record.PayloadRef != "" {
-	values, err := client.ValueMGet(ctx, []string{record.PayloadRef}, ferricstore.Int64(16<<20))
-	if err != nil {
-		return err
-	}
-	handle(values[0])
+if record != nil {
+	handle(record.Payload)
 }
 ```
 
-`ValueMGet` leaves out values above 64 KiB, unless its last argument allows more. A
+`Get`, `List` and queries leave them out; `PayloadRef` says where the payload is, and
+`ValueMGet` reads many such references at once. It leaves out values above 64 KiB,
+unless its last argument allows more. A
 claim that sets `PayloadMaxBytes` keeps to that limit, and larger payloads stay out.
 [examples/large_payloads](../examples/large_payloads/main.go) is a complete program.
 

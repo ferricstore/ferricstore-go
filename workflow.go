@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
+	"sync/atomic"
 )
 
 // Outcome is what a [WorkflowHandler] decides about its Flow. Make one with
@@ -209,25 +209,19 @@ func (c WorkflowContext) PartitionKey() string { return c.currentJob().Partition
 // default [RawCodec] a text is a []byte.
 func (c WorkflowContext) Payload() any { return c.currentJob().Payload }
 
-// Value returns a named value that came with the claim, or nil. A
-// [WorkflowWorker] does not ask for named values when it claims, so in its
-// handlers Value is nil for every name. Read them with [Client.Get] instead:
+// Value returns a named value that came with the claim, or nil when the Flow has
+// none of that name. Name the values that the handlers read in ClaimValues of the
+// [WorkerOptions]:
 //
 //	workflow.State("paid", func(ctx context.Context, w ferricstore.WorkflowContext) (ferricstore.Outcome, error) {
 //		if w.Value("address") == nil {
-//			order, err := w.Client.Get(ctx, w.ID(), w.PartitionKey(), []string{"address"})
-//			if err != nil {
-//				return nil, err
-//			}
-//			if order == nil || order.Values["address"] == nil {
-//				return ferricstore.TransitionTo("ask_address", nil), nil
-//			}
+//			return ferricstore.TransitionTo("ask_address", nil), nil
 //		}
 //		return ferricstore.TransitionTo("ship", nil), nil
 //	})
+//	worker := workflow.Worker("orders-1", nil, ferricstore.WorkerOptions{ClaimValues: []string{"address"}})
 //
-// Value is filled when you make the WorkflowContext yourself, such as in a
-// test.
+// Read a value that is needed now and then with [Client.Get] instead.
 func (c WorkflowContext) Value(name string) any {
 	return c.currentJob().Values[name]
 }
@@ -387,6 +381,11 @@ func equivalentFlowStatePolicy(left, right FlowStatePolicy) bool {
 	} else if leftMode != rightMode {
 		return false
 	}
+	if left.MaxRunning != right.MaxRunning ||
+		left.RetentionTTLMS != right.RetentionTTLMS ||
+		left.HistoryMaxEvents != right.HistoryMaxEvents {
+		return false
+	}
 	if left.Retry == nil || right.Retry == nil {
 		return left.Retry == nil && right.Retry == nil
 	}
@@ -462,6 +461,10 @@ type WorkflowWorkerResult struct {
 	// Released is how many Flows it handed back without counting an attempt,
 	// with those that a crashed worker had left in a state of other workers.
 	Released int
+	// Lost is how many were no longer its own when it was done with them, as
+	// another worker had taken them over or somebody had cancelled them. Their
+	// work may be done twice.
+	Lost int
 }
 
 // WorkflowWorker claims Flows of a [Workflow] and runs the handler of the state
@@ -490,120 +493,104 @@ type WorkflowWorker struct {
 //	}
 //
 // With no error of the server it returns nil, also when a handler failed: that
-// error is kept with the Flow.
+// error is kept with the Flow. A Flow that another worker took over is no error
+// either, but counted as Lost.
 func (w *WorkflowWorker) RunOnce(ctx context.Context) (WorkflowWorkerResult, error) {
-	return w.runOnce(ctx, nil)
+	result, done := w.runOnce(ctx, nil)
+	return result, done.err
 }
 
-func (w *WorkflowWorker) runOnce(ctx context.Context, drain *workerDrain) (WorkflowWorkerResult, error) {
+func (w *WorkflowWorker) runOnce(ctx context.Context, drain *workerDrain) (WorkflowWorkerResult, turn) {
 	if w.workflow.configurationErr != nil {
-		return WorkflowWorkerResult{}, w.workflow.configurationErr
+		return WorkflowWorkerResult{}, turn{err: w.workflow.configurationErr}
 	}
-	opts := w.Options
-	if len(opts.States) == 0 {
-		return WorkflowWorkerResult{}, errors.New("workflow worker requires at least one state")
+	if len(w.Options.States) == 0 {
+		return WorkflowWorkerResult{}, turn{err: errors.New("workflow worker requires at least one state")}
 	}
-	if err := validateWorkerOptions(opts); err != nil {
-		return WorkflowWorkerResult{}, err
-	}
-	if opts.BatchSize == 0 {
-		opts.BatchSize = 10
-	}
-	if opts.Concurrency == 0 {
-		opts.Concurrency = 1
+	opts, err := w.Options.withDefaults()
+	if err != nil {
+		return WorkflowWorkerResult{}, turn{err: err}
 	}
 	for _, stateName := range opts.States {
 		if w.workflow.handlers[stateName] == nil {
-			return WorkflowWorkerResult{}, errors.New("no workflow handler for state " + stateName)
+			return WorkflowWorkerResult{}, turn{err: errors.New("no workflow handler for state " + stateName)}
 		}
-	}
-	var payload *bool
-	if opts.ClaimPayload {
-		payload = Bool(true)
 	}
 	result := WorkflowWorkerResult{}
 	for _, stateName := range opts.States {
 		if drain.draining() {
 			break
 		}
-		jobs, err := w.workflow.client.ClaimDue(ctx, ClaimDueOptions{
-			Type:             w.workflow.Type,
-			State:            stateName,
-			Worker:           w.Worker,
-			PartitionKey:     opts.PartitionKey,
-			PartitionKeys:    opts.PartitionKeys,
-			LeaseMS:          opts.LeaseMS,
-			Limit:            opts.BatchSize,
-			NowMS:            opts.NowMS,
-			ReclaimExpired:   opts.ReclaimExpired,
-			ReclaimRatio:     opts.ReclaimRatio,
-			Payload:          payload,
-			PreferPartitions: opts.claimPreference(),
-			PreferWindowMS:   opts.PreferWindowMS,
-		})
-		result.ClaimCalls++
-		if err != nil {
-			return result, err
-		}
+		claim := opts.claim(w.workflow.Type, w.Worker)
+		claim.State = stateName
+		jobs, calls, err := claimWithinLimit(ctx, w.workflow.client, claim)
+		result.ClaimCalls += calls
 		result.Claimed += len(jobs)
+		if err != nil {
+			return result, turn{claimed: result.Claimed, err: err}
+		}
 		if len(jobs) == 0 {
 			continue
 		}
-
-		var mu sync.Mutex
-		var firstErr error
-		count := func(counter *int, by int, err error) {
-			mu.Lock()
-			defer mu.Unlock()
-			*counter += by
-			if err != nil && (firstErr == nil || (isOnlyContextError(firstErr) && !isOnlyContextError(err))) {
-				firstErr = err
-			}
-		}
-		batch := &heldBatch{
-			drain:    drain,
-			workflow: true,
-			handle: func(handlerCtx context.Context, job *heldJob) func() {
-				state, handler := w.handlerFor(job.record, stateName, opts.States)
-				if handler == nil {
-					return func() {
-						released, err := w.putBack(ctx, job.record, state)
-						count(&result.Released, released, err)
-					}
-				}
-				handled := w.invoke(handlerCtx, job, state, handler)
-				return func() {
-					if outcome, ok := handled.release(); ok {
-						released, err := releaseClaims(ctx, w.workflow.client, []ClaimedItem{job.claim()}, outcome)
-						count(&result.Released, released, err)
-					} else if err := w.applyHandled(ctx, handled, opts.ErrorPolicy); err != nil {
-						count(&result.Applied, 0, err)
-					} else {
-						count(&result.Applied, 1, nil)
-					}
-				}
-			},
-			release: func(claims []ClaimedItem, outcome ReleaseResult) {
-				released, err := releaseDrainClaims(ctx, w.workflow.client, claims, outcome)
-				count(&result.Released, released, err)
-			},
-			releaseAdopted: func(claim ClaimedItem, outcome ReleaseResult) {
-				_, _ = releaseDrainClaims(ctx, w.workflow.client, []ClaimedItem{claim}, outcome)
-			},
-			onErr: func(err error) {
-				count(&result.Applied, 0, err)
-			},
-		}
-		batch.hold(jobs)
-		batch.run(ctx, opts.Concurrency)
-		mu.Lock()
-		batchErr := firstErr
-		mu.Unlock()
-		if batchErr != nil {
-			return result, batchErr
+		batch, final := w.runBatch(ctx, drain, opts, stateName, jobs)
+		result.Applied += batch.Applied
+		result.Released += batch.Released
+		result.Lost += batch.Lost
+		if final.err != nil {
+			final.claimed = result.Claimed
+			return result, final
 		}
 	}
-	return result, nil
+	return result, turn{claimed: result.Claimed}
+}
+
+// runBatch runs the handlers of the Flows of one claim, and stores what they
+// decided. A refusal of one does not keep the others from their turn.
+func (w *WorkflowWorker) runBatch(
+	ctx context.Context,
+	drain *workerDrain,
+	opts WorkerOptions,
+	stateName string,
+	jobs []FlowRecord,
+) (WorkflowWorkerResult, turn) {
+	client := w.workflow.client
+	var settled settlement
+	var applied atomic.Int64
+	batch := &heldBatch{
+		drain:       drain,
+		workflow:    true,
+		leaseMS:     opts.renewedLeaseMS(),
+		stepLeaseMS: opts.leaseMS(),
+		extend:      client.keepClaim(opts.leaseMS()),
+		onLost:      settled.refused,
+		handle: func(handlerCtx context.Context, job *heldJob) func() {
+			state, handler := w.handlerFor(job.record, stateName, opts.States)
+			if handler == nil {
+				return func() { settled.gaveBack(w.putBack(ctx, job.record, state)) }
+			}
+			handled := w.invoke(handlerCtx, job, state, handler)
+			return func() {
+				if outcome, ok := handled.release(); ok {
+					settled.gaveBack(releaseClaims(ctx, client, []ClaimedItem{job.claim()}, outcome))
+				} else if w.settle(ctx, handled, opts.ErrorPolicy, &settled) {
+					applied.Add(1)
+				}
+			}
+		},
+		release: func(claims []ClaimedItem, outcome ReleaseResult) {
+			settled.gaveBack(releaseDrainClaims(ctx, client, claims, outcome))
+		},
+		releaseAdopted: func(claim ClaimedItem, outcome ReleaseResult) {
+			_, _ = releaseDrainClaims(ctx, client, []ClaimedItem{claim}, outcome)
+		},
+		onErr: settled.refused,
+	}
+	batch.hold(jobs)
+	batch.run(ctx, opts.Concurrency)
+	result := WorkflowWorkerResult{Applied: int(applied.Load())}
+	var done turn
+	result.Lost, result.Released, done.err, done.final = settled.outcome(opts.Logger, w.Worker)
+	return result, done
 }
 
 func isFIFOStatePolicy(policy FlowStatePolicy) bool {

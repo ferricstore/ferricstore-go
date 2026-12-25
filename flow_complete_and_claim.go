@@ -128,9 +128,11 @@ func (c *Client) CompleteAndClaim(ctx context.Context, opt CompleteAndClaimOptio
 func (c *Client) completeThenClaim(ctx context.Context, opt CompleteAndClaimOptions) (CompleteAndClaimResult, error) {
 	var result CompleteAndClaimResult
 	if len(opt.Complete.Items) > 0 {
-		if _, err := c.CompleteMany(ctx, opt.Complete); err != nil {
-			result.CompleteErr = err
-		} else {
+		_, result.CompleteErr = c.CompleteMany(ctx, opt.Complete)
+		var refused *CompleteItemsError
+		if errors.As(result.CompleteErr, &refused) {
+			result.Completed = len(opt.Complete.Items) - len(refused.Failures)
+		} else if result.CompleteErr == nil {
 			result.Completed = len(opt.Complete.Items)
 		}
 	}
@@ -194,14 +196,9 @@ func completeAndClaimResult(reply nativeCompleteAndClaimReply, items []ClaimedIt
 			"FLOW.COMPLETE_AND_CLAIM acknowledged %d completions, sent %d", reply.completeCount, len(items),
 		)
 	case len(reply.itemErrors) > 0:
-		failures := make([]CompleteItemFailure, 0, len(reply.itemErrors))
-		for index, item := range items {
-			if message, failed := reply.itemErrors[index]; failed {
-				failures = append(failures, CompleteItemFailure{Item: item, Message: message})
-			}
-		}
-		result.Completed = len(items) - len(failures)
-		result.CompleteErr = &CompleteItemsError{Failures: failures}
+		refused := completeItemsError(reply.itemErrors, items)
+		result.Completed = len(items) - len(refused.Failures)
+		result.CompleteErr = refused
 	default:
 		result.Completed = len(items)
 	}

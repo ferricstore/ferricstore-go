@@ -82,8 +82,8 @@ func (r WorkflowStepResult) OutcomeOr(replayed Outcome) Outcome {
 //	})
 //
 // If the process dies, the next worker starts in the state that was reached, so
-// that state needs a handler too. After each call the lease lasts 30 seconds,
-// also when the LeaseMS of the worker is longer.
+// that state needs a handler too. After each call the Flow is held for the
+// LeaseMS of the worker, which goes on to extend it.
 func (c *WorkflowContext) Advance(ctx context.Context, toState string) (AppliedOutcome, error) {
 	if c == nil {
 		return AppliedOutcome{}, errors.New("workflow context is required")
@@ -92,7 +92,7 @@ func (c *WorkflowContext) Advance(ctx context.Context, toState string) (AppliedO
 		return AppliedOutcome{}, errors.New("workflow context client is required")
 	}
 	claim := c.claim()
-	refreshed, err := c.Client.Advance(ctx, claim, toState)
+	refreshed, err := c.Client.advanceClaim(ctx, claim, toState, c.stepLeaseMS(), nil)
 	if err != nil {
 		c.markUncertain(err)
 		return AppliedOutcome{}, err
@@ -122,9 +122,8 @@ func (c *WorkflowContext) Advance(ctx context.Context, toState string) (AppliedO
 //	}
 //	workflow.State("charge", charge).State("charged", charge)
 //
-// The step holds the Flow for 30 seconds from its start, also when the LeaseMS
-// of the worker is longer, so run must be done within that time. A process that
-// dies after run and before the result is stored runs it again, so other
+// The worker holds the Flow while run works, however long that takes. A process
+// that dies after run and before the result is stored runs it again, so other
 // systems still need an idempotency key. An error of run is returned as it is.
 // [ErrDurableMutationUncertain] means that nobody knows whether the result was
 // stored: return it, and the worker leaves the Flow to a later claim.
@@ -141,7 +140,7 @@ func (c *WorkflowContext) Step(
 		return WorkflowStepResult{}, errors.New("workflow context client is required")
 	}
 	claim := c.claim()
-	refreshed, result, disposition, err := c.Client.stepWithDisposition(ctx, claim, name, run, toState)
+	refreshed, result, disposition, err := c.Client.stepWithDisposition(ctx, claim, name, run, toState, c.stepLeaseMS())
 	if err != nil {
 		c.markUncertain(err)
 		return WorkflowStepResult{}, err
@@ -176,6 +175,8 @@ func (o AppliedOutcome) validate(job FlowRecord) error {
 }
 
 type workflowContextState struct {
+	// leaseMS is how long a step holds the Flow; 0 means 30,000.
+	leaseMS   int64
 	mu        sync.RWMutex
 	job       FlowRecord
 	uncertain error
@@ -247,6 +248,14 @@ func (c WorkflowContext) claim() ClaimedItem {
 		Payload:      job.Payload,
 		Attributes:   job.Attributes,
 	}
+}
+
+// stepLeaseMS is how long a step holds the Flow: as long as its worker does.
+func (c WorkflowContext) stepLeaseMS() int64 {
+	if c.state == nil || c.state.leaseMS == 0 {
+		return defaultLeaseMS
+	}
+	return c.state.leaseMS
 }
 
 func (c *WorkflowContext) markUncertain(err error) {

@@ -14,6 +14,11 @@ func normalizeSpawnChildrenOptions(opt SpawnChildrenOptions) SpawnChildrenOption
 	} else {
 		opt.Wait = canonicalAdminEnum(opt.Wait)
 	}
+	if opt.Wait == "none" && opt.Failure == "" {
+		// Nobody waits, so the parent goes to Success at once. The server wants
+		// both all the same.
+		opt.Failure = opt.Success
+	}
 	if opt.OnChildFailed != "" {
 		opt.OnChildFailed = canonicalAdminEnum(opt.OnChildFailed)
 	}
@@ -23,6 +28,29 @@ func normalizeSpawnChildrenOptions(opt SpawnChildrenOptions) SpawnChildrenOption
 	return opt
 }
 
+// validateSpawnTargets says which state of the parent is missing; the server
+// would only say that something is.
+func validateSpawnTargets(opt SpawnChildrenOptions) error {
+	if opt.Success == "" {
+		return errors.New("spawn children requires Success: the state the parent goes to")
+	}
+	if opt.Failure == "" {
+		return errors.New("spawn children requires Failure: the state for when the children fail")
+	}
+	if opt.WaitState == "" && opt.Wait != "none" {
+		return errors.New("spawn children requires WaitState: the state the parent waits in")
+	}
+	for _, field := range []struct{ name, value string }{
+		{name: "flow child success state", value: opt.Success},
+		{name: "flow child failure state", value: opt.Failure},
+	} {
+		if err := validateFlowMutationText(field.name, field.value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func validateSpawnChildrenOptions(opt SpawnChildrenOptions) error {
 	if err := validatePublicFlowID("flow parent id", opt.ID); err != nil {
 		return err
@@ -30,12 +58,13 @@ func validateSpawnChildrenOptions(opt SpawnChildrenOptions) error {
 	for _, field := range []struct{ name, value string }{
 		{name: "flow partition key", value: opt.PartitionKey},
 		{name: "flow group id", value: opt.GroupID},
-		{name: "flow child success state", value: opt.Success},
-		{name: "flow child failure state", value: opt.Failure},
 	} {
 		if err := validateFlowMutationText(field.name, field.value); err != nil {
 			return err
 		}
+	}
+	if err := validateSpawnTargets(opt); err != nil {
+		return err
 	}
 	if strings.HasPrefix(opt.GroupID, "__") {
 		return errors.New("flow group id is reserved")
@@ -79,6 +108,11 @@ func validateSpawnChildrenOptions(opt SpawnChildrenOptions) error {
 		}
 		if err := validatePublicFlowType("flow child type", child.Type); err != nil {
 			return err
+		}
+		if child.State != "" {
+			if err := validateFlowMutationText("flow child state", child.State); err != nil {
+				return err
+			}
 		}
 		if child.ID == opt.ID {
 			return errors.New("flow child id must differ from parent id")
