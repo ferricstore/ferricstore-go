@@ -154,9 +154,8 @@ What a worker claims is its own for the time of a **lease**: 30 seconds unless
 `LeaseMS` says otherwise. If the worker crashes, nobody has to notice: the lease
 ends, the Flow is due again, and the next claim takes it.
 
-Choose a lease longer than the work takes. The Go workers do not extend it while a
-handler runs; a handler that needs longer than it knew calls
-[ExtendLease](production.md#leases).
+The workers of this package extend it while a handler runs, so the work may take
+longer. A loop of your own calls [ExtendLease](production.md#leases).
 
 ## Fencing token
 

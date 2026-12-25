@@ -74,7 +74,7 @@ func validateTransitionManyOptions(opt TransitionManyOptions) error {
 	if opt.ToState == "running" {
 		return errors.New("flow running state is only entered by ClaimDue")
 	}
-	if err := validateFencedItems(opt.Items, boolDefault(opt.Independent, false), true); err != nil {
+	if err := validateFencedItems(opt.Items, boolDefault(opt.Independent, false), opt.FromState == "running"); err != nil {
 		return err
 	}
 	if err := validateFlowMutationTimes(opt.NowMS, opt.RunAtMS); err != nil {

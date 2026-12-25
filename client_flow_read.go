@@ -20,22 +20,21 @@ import (
 //	}
 //	fmt.Println(order.State, order.Values["address"])
 //
-// The payload and the result do not come with it, only their references. Read
-// them with [Client.ValueMGet]:
-//
-//	if ref, ok := record.Raw["result_ref"].([]byte); ok {
-//		results, err := client.ValueMGet(ctx, []string{string(ref)}, nil)
-//		if err != nil {
-//			return err
-//		}
-//		fmt.Println(results[0])
-//	}
+// The payload, the result and the error do not come with it;
+// [Client.GetWithPayload] brings them.
 func (c *Client) Get(ctx context.Context, id string, partitionKey string, values []string) (*FlowRecord, error) {
+	return c.get(ctx, id, partitionKey, values, false)
+}
+
+func (c *Client) get(ctx context.Context, id, partitionKey string, values []string, payload bool) (*FlowRecord, error) {
 	if err := validateFlowGet(id, values); err != nil {
 		return nil, err
 	}
 	args := []any{"FLOW.GET", id}
 	appendOpt(&args, "PARTITION", partitionKey)
+	if payload {
+		args = append(args, "PAYLOAD")
+	}
 	appendValueReturn(&args, values)
 	value, err := c.typedReply(ctx, args...)
 	if err != nil {
@@ -162,7 +161,7 @@ func (c *Client) Failures(ctx context.Context, flowType string, opt ReadOptions)
 //
 //	parcels, err := client.ByParent(ctx, "order-1042", ferricstore.ReadOptions{PartitionKey: "tenant-a"})
 //
-// Attributes and TerminalOnly are refused here.
+// State, TerminalOnly and Attributes keep only some of them.
 func (c *Client) ByParent(ctx context.Context, parentFlowID string, opt ReadOptions) ([]FlowRecord, error) {
 	query, params, err := buildFlowLineageQuery("parent_flow_id", parentFlowID, opt)
 	if err != nil {
@@ -176,7 +175,7 @@ func (c *Client) ByParent(ctx context.Context, parentFlowID string, opt ReadOpti
 //
 //	family, err := client.ByRoot(ctx, "order-1042", ferricstore.ReadOptions{PartitionKey: "tenant-a"})
 //
-// Attributes and TerminalOnly are refused here.
+// State, TerminalOnly and Attributes keep only some of them.
 func (c *Client) ByRoot(ctx context.Context, rootFlowID string, opt ReadOptions) ([]FlowRecord, error) {
 	query, params, err := buildFlowLineageQuery("root_flow_id", rootFlowID, opt)
 	if err != nil {
@@ -190,7 +189,7 @@ func (c *Client) ByRoot(ctx context.Context, rootFlowID string, opt ReadOptions)
 //
 //	flows, err := client.ByCorrelation(ctx, "req-77", ferricstore.ReadOptions{PartitionKey: "tenant-a"})
 //
-// Attributes and TerminalOnly are refused here.
+// State, TerminalOnly and Attributes keep only some of them.
 func (c *Client) ByCorrelation(ctx context.Context, correlationID string, opt ReadOptions) ([]FlowRecord, error) {
 	query, params, err := buildFlowLineageQuery("correlation_id", correlationID, opt)
 	if err != nil {

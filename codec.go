@@ -3,6 +3,7 @@ package ferricstore
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 )
 
 // Codec turns the values of a program into bytes for the server, and back.
@@ -55,10 +56,9 @@ func (RawCodec) Decode(value any) (any, error) {
 	return value, nil
 }
 
-// StringCodec stores text and returns string instead of []byte. Any other type
-// is written as [fmt.Sprint] prints it, so a number comes back as its digits.
-// Do not give it a []byte: that is printed as a list of numbers, "[112 97 105
-// 100]" for "paid". Convert it to a string first, or use [RawCodec].
+// StringCodec stores text and returns string instead of []byte. It takes a
+// []byte as the text it holds. Any other type is written as [fmt.Sprint] prints
+// it, so a number comes back as its digits.
 type StringCodec struct{}
 
 // Encode returns value as text, and nil for nil.
@@ -69,7 +69,26 @@ func (StringCodec) Encode(value any) (any, error) {
 	if value == nil {
 		return nil, nil
 	}
+	if bytes, ok := byteText(value); ok {
+		return string(bytes), nil
+	}
 	return fmt.Sprint(value), nil
+}
+
+// byteText returns the bytes of a []byte, or of a type made from one such as
+// [json.RawMessage], unless the type says itself how it is printed.
+func byteText(value any) ([]byte, bool) {
+	switch typed := value.(type) {
+	case []byte:
+		return typed, true
+	case error, fmt.Stringer, fmt.Formatter:
+		return nil, false
+	}
+	reflected := reflect.ValueOf(value)
+	if reflected.Kind() != reflect.Slice || reflected.Type().Elem().Kind() != reflect.Uint8 {
+		return nil, false
+	}
+	return reflected.Bytes(), true
 }
 
 // Decode returns stored bytes as a string.

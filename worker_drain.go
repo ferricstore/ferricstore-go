@@ -65,6 +65,14 @@ func (d *workerDrain) draining() bool {
 	}
 }
 
+// beginning is closed when a drain begins.
+func (d *workerDrain) beginning() <-chan struct{} {
+	if d == nil {
+		return nil
+	}
+	return d.begun
+}
+
 // run drains the worker whose loop closes done as it ends.
 func (d *workerDrain) run(opt DrainOptions, done <-chan struct{}) error {
 	opt, err := opt.normalized()
@@ -99,6 +107,7 @@ const (
 type heldJob struct {
 	record FlowRecord
 	phase  heldPhase
+	lease  heldLease
 	// state follows the lease of a workflow job, which a durable step renews.
 	state *workflowContextState
 	// takenClaim is the claim take() handed back during drain when takenByDrain is true.
@@ -127,6 +136,9 @@ func claimedItem(job FlowRecord) ClaimedItem {
 type heldBatch struct {
 	drain    *workerDrain
 	workflow bool
+	// stepLeaseMS is how long a durable step of a workflow handler holds the
+	// Flow.
+	stepLeaseMS int64
 	// handle runs one handler and returns what settles its job.
 	handle func(context.Context, *heldJob) func()
 	// release hands claims back for a drain.
@@ -136,6 +148,13 @@ type heldBatch struct {
 	releaseAdopted func(ClaimedItem, ReleaseResult)
 	// onErr records drain-time errors (such as ErrDurableMutationUncertain).
 	onErr func(error)
+	// leaseMS is the length of the leases to keep up with extend while their
+	// jobs are held; 0 lets them run out.
+	leaseMS int64
+	extend  func(context.Context, ClaimedItem) error
+	// onLost is told about a job that another worker took before its handler
+	// started.
+	onLost func(error)
 
 	mu      sync.Mutex
 	jobs    []heldJob
@@ -154,6 +173,7 @@ func (b *heldBatch) hold(records []FlowRecord) {
 // run returns once every job is settled. A handler that a drain gave up on
 // may still be running then; nothing it returns is used.
 func (b *heldBatch) run(ctx context.Context, concurrency int) {
+	defer b.keepLeases(ctx)()
 	workers := max(1, min(concurrency, len(b.jobs)))
 	if b.drain == nil {
 		if workers == 1 {
@@ -187,20 +207,30 @@ func (b *heldBatch) work(ctx context.Context) {
 	}
 }
 
-// start picks the next job, unless none is left or the worker drains.
+// start picks the next job, unless none is left or the worker drains. It passes
+// over a job that another worker has by now.
 func (b *heldBatch) start() *heldJob {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.next == len(b.jobs) || b.drain.draining() {
-		return nil
+	for b.next < len(b.jobs) && !b.drain.draining() {
+		job := &b.jobs[b.next]
+		b.next++
+		if job.lease.lost(job.record.LeaseToken) {
+			job.phase = heldSettled
+			if b.onLost != nil {
+				b.onLost(job.lease.refusal)
+			}
+			b.settled.Done()
+			continue
+		}
+		job.phase = heldRunning
+		if b.workflow {
+			job.state = newWorkflowContextState(job.record)
+			job.state.leaseMS = b.stepLeaseMS
+		}
+		return job
 	}
-	job := &b.jobs[b.next]
-	b.next++
-	job.phase = heldRunning
-	if b.workflow {
-		job.state = newWorkflowContextState(job.record)
-	}
-	return job
+	return nil
 }
 
 // finish reports whether the job is still the worker's to settle. When a drain

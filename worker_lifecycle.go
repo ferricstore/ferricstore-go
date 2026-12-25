@@ -15,51 +15,42 @@ const defaultWorkerPollInterval = time.Second
 //
 //	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, os.Interrupt)
 //	defer stop()
-//	for {
-//		_, err := worker.RunForever(ctx, time.Second)
-//		if err == nil {
-//			return nil // ctx was cancelled
-//		}
-//		slog.Error("the worker stopped", "error", err)
-//		time.Sleep(time.Second)
+//	done, err := worker.RunForever(ctx, time.Second)
+//	if err != nil {
+//		return err
 //	}
+//	fmt.Println(done.Completed, "done") // ctx was cancelled
 //
-// It also returns at the first error of the server or the connection, such as a
-// lost lease or a restart, so call it in a loop as here. When ctx is cancelled
-// the Flows it still holds wait until their lease runs out;
-// [QueueWorkerHandle.Drain] hands them back at once.
+// When the server is gone for a while, the worker says so to the Logger of its
+// options and asks again, first after 100 milliseconds and later every 5
+// seconds. It returns an error that trying again does not help: a wrong
+// password, a server that it never reached, or the error of a handler with
+// [ErrorPolicyReturn].
+//
+// When ctx is cancelled the Flows it still holds wait until their lease runs
+// out; [QueueWorkerHandle.Drain] hands them back at once.
 func (w *QueueWorker) RunForever(ctx context.Context, interval time.Duration) (QueueWorkerResult, error) {
 	ctx = normalizeWorkerContext(ctx)
-	if interval <= 0 {
-		interval = defaultWorkerPollInterval
-	}
 	var total QueueWorkerResult
-	for {
-		select {
-		case <-ctx.Done():
-			return total, nil
-		default:
-		}
-		result, err := w.RunOnce(ctx)
+	loop := w.loop(interval, nil, func() turn {
+		result, done := w.runOnce(ctx, nil)
 		total.add(result)
-		if err != nil {
-			if ctx.Err() != nil && !errors.Is(err, ErrDurableMutationUncertain) {
-				return total, nil
-			}
-			return total, err
-		}
-		if result.Claimed > 0 {
-			continue
-		}
-		if !sleepOrDone(ctx, nil, interval) {
-			return total, nil
-		}
+		return done
+	})
+	err := loop.run(ctx)
+	return total, err
+}
+
+func (w *QueueWorker) loop(interval time.Duration, drain *workerDrain, round func() turn) *workerLoop {
+	return &workerLoop{
+		client: w.client, worker: w.Worker, logger: w.Options.Logger,
+		interval: interval, drain: drain, round: round,
 	}
 }
 
 // Start runs the worker in the background and returns a handle to stop it. It
-// works as [QueueWorker.RunForever] does, and also ends at the first error of
-// the server: [QueueWorkerHandle.Join] returns that.
+// works as [QueueWorker.RunForever] does; [QueueWorkerHandle.Join] returns the
+// error that ended it.
 //
 //	running := worker.Start(context.Background(), time.Second)
 //	stop := make(chan os.Signal, 1)
@@ -76,33 +67,12 @@ func (w *QueueWorker) Start(ctx context.Context, interval time.Duration) *QueueW
 	handle := &QueueWorkerHandle{cancel: cancel, done: make(chan struct{}), drain: newWorkerDrain()}
 	go func() {
 		defer close(handle.done)
-		if interval <= 0 {
-			interval = defaultWorkerPollInterval
-		}
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-handle.drain.begun:
-				return
-			default:
-			}
-			result, err := w.runOnce(ctx, handle.drain)
+		loop := w.loop(interval, handle.drain, func() turn {
+			result, done := w.runOnce(ctx, handle.drain)
 			handle.add(result)
-			if err != nil {
-				if ctx.Err() != nil && !errors.Is(err, ErrDurableMutationUncertain) && (!handle.drain.draining() || isOnlyContextError(err)) {
-					return
-				}
-				handle.setError(err)
-				return
-			}
-			if result.Claimed > 0 {
-				continue
-			}
-			if !sleepOrDone(ctx, handle.drain.begun, interval) {
-				return
-			}
-		}
+			return done
+		})
+		handle.setError(loop.run(ctx))
 	}()
 	return handle
 }
@@ -189,6 +159,7 @@ func (r *QueueWorkerResult) add(other QueueWorkerResult) {
 	r.Failed += other.Failed
 	r.ClaimCalls += other.ClaimCalls
 	r.Released += other.Released
+	r.Lost += other.Lost
 }
 
 // RunForever claims and handles batches of each state in turn until ctx is
@@ -202,40 +173,30 @@ func (r *QueueWorkerResult) add(other QueueWorkerResult) {
 //	}
 //	fmt.Println(done.Applied, "steps done")
 //
-// It also returns at the first error of the server or the connection, so call
-// it in a loop, as [QueueWorker.RunForever] shows.
+// It goes on after a lost server, and returns the same errors, as
+// [QueueWorker.RunForever] does.
 func (w *WorkflowWorker) RunForever(ctx context.Context, interval time.Duration) (WorkflowWorkerResult, error) {
 	ctx = normalizeWorkerContext(ctx)
-	if interval <= 0 {
-		interval = defaultWorkerPollInterval
-	}
 	var total WorkflowWorkerResult
-	for {
-		select {
-		case <-ctx.Done():
-			return total, nil
-		default:
-		}
-		result, err := w.RunOnce(ctx)
+	loop := w.loop(interval, nil, func() turn {
+		result, done := w.runOnce(ctx, nil)
 		total.add(result)
-		if err != nil {
-			if ctx.Err() != nil && !errors.Is(err, ErrDurableMutationUncertain) {
-				return total, nil
-			}
-			return total, err
-		}
-		if result.Claimed > 0 {
-			continue
-		}
-		if !sleepOrDone(ctx, nil, interval) {
-			return total, nil
-		}
+		return done
+	})
+	err := loop.run(ctx)
+	return total, err
+}
+
+func (w *WorkflowWorker) loop(interval time.Duration, drain *workerDrain, round func() turn) *workerLoop {
+	return &workerLoop{
+		client: w.workflow.client, worker: w.Worker, logger: w.Options.Logger,
+		interval: interval, drain: drain, round: round,
 	}
 }
 
 // Start runs the worker in the background and returns a handle to stop it. It
-// ends at the first error of the server, which [WorkflowWorkerHandle.Join]
-// returns.
+// works as [WorkflowWorker.RunForever] does; [WorkflowWorkerHandle.Join] returns
+// the error that ended it.
 //
 //	running := workflow.Worker("orders-1", nil, ferricstore.WorkerOptions{}).Start(context.Background(), time.Second)
 //	defer running.Stop()
@@ -245,33 +206,12 @@ func (w *WorkflowWorker) Start(ctx context.Context, interval time.Duration) *Wor
 	handle := &WorkflowWorkerHandle{cancel: cancel, done: make(chan struct{}), drain: newWorkerDrain()}
 	go func() {
 		defer close(handle.done)
-		if interval <= 0 {
-			interval = defaultWorkerPollInterval
-		}
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-handle.drain.begun:
-				return
-			default:
-			}
-			result, err := w.runOnce(ctx, handle.drain)
+		loop := w.loop(interval, handle.drain, func() turn {
+			result, done := w.runOnce(ctx, handle.drain)
 			handle.add(result)
-			if err != nil {
-				if ctx.Err() != nil && !errors.Is(err, ErrDurableMutationUncertain) && (!handle.drain.draining() || isOnlyContextError(err)) {
-					return
-				}
-				handle.setError(err)
-				return
-			}
-			if result.Claimed > 0 {
-				continue
-			}
-			if !sleepOrDone(ctx, handle.drain.begun, interval) {
-				return
-			}
-		}
+			return done
+		})
+		handle.setError(loop.run(ctx))
 	}()
 	return handle
 }
@@ -347,6 +287,7 @@ func (r *WorkflowWorkerResult) add(other WorkflowWorkerResult) {
 	r.Applied += other.Applied
 	r.ClaimCalls += other.ClaimCalls
 	r.Released += other.Released
+	r.Lost += other.Lost
 }
 
 func sleepOrDone(ctx context.Context, draining <-chan struct{}, interval time.Duration) bool {

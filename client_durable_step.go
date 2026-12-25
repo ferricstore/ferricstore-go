@@ -12,7 +12,6 @@ import (
 
 const (
 	durableStepValuePrefix = "__ferricstore_step__:sha256:"
-	durableStepLeaseMS     = int64(30_000)
 )
 
 // ErrDurableMutationUncertain means that the connection broke while a step was
@@ -69,7 +68,7 @@ type durableStepCommitValue struct {
 // it was longer before; hold the Flow longer with [Client.ExtendLease]. The old
 // tokens are no longer valid.
 func (c *Client) Advance(ctx context.Context, job ClaimedItem, toState string) (ClaimedItem, error) {
-	return c.advanceClaim(ctx, job, toState, nil)
+	return c.advanceClaim(ctx, job, toState, defaultLeaseMS, nil)
 }
 
 // Step runs something once and keeps its result in the Flow, for code that
@@ -104,7 +103,7 @@ func (c *Client) Step(
 	run func() (any, error),
 	toState string,
 ) (ClaimedItem, any, error) {
-	claim, result, _, err := c.stepWithDisposition(ctx, job, name, run, toState)
+	claim, result, _, err := c.stepWithDisposition(ctx, job, name, run, toState, defaultLeaseMS)
 	return claim, result, err
 }
 
@@ -114,6 +113,7 @@ func (c *Client) stepWithDisposition(
 	name string,
 	run func() (any, error),
 	toState string,
+	leaseMS int64,
 ) (ClaimedItem, any, durableStepDisposition, error) {
 	if err := validateDurableStep(job, name, run, toState); err != nil {
 		return ClaimedItem{}, nil, durableStepReplayed, err
@@ -124,7 +124,7 @@ func (c *Client) stepWithDisposition(
 		job.ID,
 		job.LeaseToken,
 		job.FencingToken,
-		durableStepLeaseMS,
+		leaseMS,
 		job.PartitionKey,
 	)
 	if err != nil {
@@ -167,7 +167,7 @@ func (c *Client) stepWithDisposition(
 	if err != nil {
 		return ClaimedItem{}, nil, durableStepReplayed, fmt.Errorf("decode durable step result: %w", err)
 	}
-	refreshed, err := c.advanceClaim(ctx, job, toState, &durableStepCommitValue{
+	refreshed, err := c.advanceClaim(ctx, job, toState, leaseMS, &durableStepCommitValue{
 		name: valueName, encoded: encoded,
 	})
 	if err != nil {
@@ -180,6 +180,7 @@ func (c *Client) advanceClaim(
 	ctx context.Context,
 	job ClaimedItem,
 	toState string,
+	leaseMS int64,
 	commit *durableStepCommitValue,
 ) (ClaimedItem, error) {
 	if err := validateDurableClaim(job); err != nil {
@@ -191,7 +192,7 @@ func (c *Client) advanceClaim(
 		FromState:    job.RunState,
 		ToState:      toState,
 		FencingToken: job.FencingToken,
-		LeaseMS:      durableStepLeaseMS,
+		LeaseMS:      leaseMS,
 		PartitionKey: job.PartitionKey,
 	}
 	if err := validateStepContinueOptions(opt); err != nil {
@@ -202,7 +203,6 @@ func (c *Client) advanceClaim(
 		"FLOW.STEP_CONTINUE", opt.ID, opt.LeaseToken, opt.FromState, opt.ToState,
 		"FENCING", opt.FencingToken,
 		"LEASE_MS", opt.LeaseMS,
-		"NOW", nowMS(),
 	}
 	appendOpt(&args, "PARTITION", opt.PartitionKey)
 	if commit != nil {
@@ -346,7 +346,7 @@ func validateDurableStep(
 		FromState:    job.RunState,
 		ToState:      toState,
 		FencingToken: job.FencingToken,
-		LeaseMS:      durableStepLeaseMS,
+		LeaseMS:      defaultLeaseMS,
 		PartitionKey: job.PartitionKey,
 	}); err != nil {
 		return err

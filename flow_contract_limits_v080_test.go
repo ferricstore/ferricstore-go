@@ -173,7 +173,7 @@ func TestV080FlowMutationExactIntegerLimitsRejectBeforeCodecOrTransport(t *testi
 		}},
 		{name: "spawn fencing_token", call: func(client *Client) error {
 			_, err := client.SpawnChildren(context.Background(), SpawnChildrenOptions{
-				ID: "parent", PartitionKey: "p", FencingToken: &tooLarge, Success: "done", Failure: "failed",
+				ID: "parent", PartitionKey: "p", FencingToken: &tooLarge, Success: "done", Failure: "failed", WaitState: "waiting",
 				Children: []ChildSpec{{ID: "child", Type: "type"}},
 			})
 			return err

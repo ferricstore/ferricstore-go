@@ -12,7 +12,7 @@ func TestSpawnChildrenRejectsInvalidOptionsBeforeCodecOrTransport(t *testing.T) 
 	base := func() SpawnChildrenOptions {
 		return SpawnChildrenOptions{
 			ID: "parent", PartitionKey: "tenant", FencingToken: &fencing,
-			Success: "done", Failure: "failed",
+			Success: "done", Failure: "failed", WaitState: "waiting",
 			Children: []ChildSpec{{ID: "child", Type: "order", Payload: "payload"}},
 		}
 	}
@@ -64,7 +64,7 @@ func TestSpawnChildrenFillsParentPartitionForMixedChildren(t *testing.T) {
 	client := NewClientWithExecutor(exec)
 	_, err := client.SpawnChildren(context.Background(), SpawnChildrenOptions{
 		ID: "parent", PartitionKey: "tenant:parent", FencingToken: Int64(1),
-		Success: "done", Failure: "failed",
+		Success: "done", Failure: "failed", WaitState: "waiting",
 		Children: []ChildSpec{
 			{ID: "child-a", Type: "order", Payload: []byte("a")},
 			{ID: "child-b", Type: "order", PartitionKey: "tenant:b", Payload: []byte("b")},

@@ -48,6 +48,9 @@ func (c *Client) childItemMap(child ChildSpec, shared SpawnChildrenOptions) (map
 		return nil, err
 	}
 	out := map[string]any{"id": child.ID, "type": child.Type, "payload": payload}
+	if child.State != "" {
+		out["state"] = child.State
+	}
 	partition := child.PartitionKey
 	if partition == "" {
 		partition = shared.PartitionKey

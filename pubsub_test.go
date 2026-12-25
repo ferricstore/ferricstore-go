@@ -282,6 +282,14 @@ func TestPubSubReplaysExistingSubscriptionsBeforeNewSubscriptionAfterReconnect(t
 	if _, err := pubsub.Subscribe(ctx, "jobs"); err != nil {
 		t.Fatal(err)
 	}
+	// A command that is on its way when the connection ends is sent again first,
+	// and the replay follows it: the next test covers that. This one is about a
+	// loss that the client knows of.
+	waitFor(t, "the client to notice the closed connection", func() bool {
+		pubsub.exec.mu.Lock()
+		defer pubsub.exec.mu.Unlock()
+		return pubsub.exec.conn == nil
+	})
 	if _, err := pubsub.Subscribe(ctx, "alerts"); err != nil {
 		t.Fatal(err)
 	}

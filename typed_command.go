@@ -31,6 +31,7 @@ func (c *Client) typedReply(ctx context.Context, args ...any) (any, error) {
 }
 
 func (c *Client) typedReplyOrQueue(ctx context.Context, allowQueued bool, args ...any) (any, error) {
+	noteSend(ctx)
 	value, _, err := c.typedCommandWithQueuePolicy(ctx, false, allowQueued, nil, func() []any { return args })
 	return value, err
 }

@@ -9,12 +9,48 @@
   handler of the state the Flow is in, and puts the Flow back when it does not
   work on that state. So a state that `Step` or `Advance` moves to needs a handler.
 
+- Workers extend the lease of every Flow they hold until its handler is done. A handler
+  may now take longer than `LeaseMS`, which says only how long the work of a crashed
+  worker waits for another one. `WorkerOptions.LeaseRenewal` turns it off. A `Step`
+  in a handler holds the Flow for the lease of the worker, not for 30 seconds.
+- Workers go on after trouble that used to end them: a Flow that another worker took is
+  counted in the new `Lost` of the result, and after a lost connection `RunForever` and
+  `Start` ask again until the server is back. They end when the server refuses the
+  password or the rights, when it was never reached, and with `ErrorPolicyReturn`.
+  `WorkerOptions.Logger` is told of the rest.
+- Fix Flows that ran twice when the server refused one Flow of a batch: the others keep
+  their results. `CompleteMany` and its siblings return a `*FlowItemsError` that names
+  the refused items, where they said nothing before.
+- A handler that returns something the codec cannot store ends its Flow as `failed` with
+  a clear error. It used to end the worker after the work was done.
+- Add `FlowStatePolicy.MaxRunning`, `RetentionTTLMS` and `HistoryMaxEvents`. Workers of
+  a type with a running limit ask for fewer Flows when the limit is near, and wait when
+  it is reached.
+- Add `*GovernanceError`, with a `Reason` and `RetryAfter`, for refusals by budgets,
+  limits, circuits, approvals and effects: find it with `errors.As`. The refusals of
+  FerricStore 0.12.26 and older no longer end the connection.
+- **Changed:** the server's clock counts for single commands and claims. The SDK no longer
+  sends this machine's time unless you set `NowMS`, so a wrong clock no longer delays new
+  work or shortens leases.
+- Commands that wait at the server (`BlockMS`, `BLPop`, `XRead` with `Block`,
+  `FetchOrCompute`) no longer hold up other calls on the same connection.
+- Add `GetWithPayload`, which brings the payload, the result and the error of a Flow,
+  and `FlowRecord.Result`; `ChildSpec.State`; `WorkerOptions.ClaimValues`, which
+  `WorkflowContext.Value` reads; `LimitSpendWithOptions` with a `TTLMS`.
+- Fix calls that always failed: `AddWithOptions` of a sorted set with one or three
+  options, `TransitionMany` for Flows that wait and have no lease, `SpawnChildren` with
+  `Wait: "none"` and no `Failure`, and `ByParent`, `ByRoot` and `ByCorrelation` with
+  `Attributes` or `TerminalOnly`. `SpawnChildren` says which state is missing before
+  anything is sent.
+- Fix answers that were not what the comments said: `ReturnRecord` gives the Flow, and
+  `StringCodec` stores `[]byte` as text and not as a list of numbers.
+
 - Document the whole SDK. Every exported item has a comment that says what it is
   for, and every function and options type shows an example. The package page has
   an overview and runnable examples, and the README is now a front page for the
   guides in `docs/`. Tests refuse an exported item without a comment, a link that
   leads nowhere, and an example that does not compile; the integration tests run
-  the examples against a server. No change in behaviour.
+  the examples against a server.
 
 ## 0.20.0 - 2026-12-24
 

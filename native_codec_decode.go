@@ -124,12 +124,15 @@ func decodeNativeValueBudget(data []byte, budget *nativeDecodeBudget, depth int)
 			}
 			key := string(rest[:keySize])
 			rest = rest[keySize:]
-			if _, exists := mapping[key]; exists {
-				return nil, nil, fmt.Errorf("ferricstore native map contains duplicate key %q", key)
-			}
 			value, next, err := decodeNativeValueBudget(rest, budget, depth+1)
 			if err != nil {
 				return nil, nil, err
+			}
+			// FerricStore up to 0.12.26 sends a governance refusal with its
+			// code twice. The first says why, the second is a general "error".
+			if _, exists := mapping[key]; exists {
+				rest = next
+				continue
 			}
 			mapping[key] = value
 			rest = next

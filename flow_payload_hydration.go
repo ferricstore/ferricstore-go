@@ -72,11 +72,7 @@ func (c *Client) hydrateOmittedPayloads(ctx context.Context, records []FlowRecor
 	if len(refs) == 0 {
 		return nil
 	}
-	var limit *int64
-	if largest > 0 {
-		limit = &largest
-	}
-	values, err := c.ValueMGet(ctx, refs, limit)
+	values, err := c.ValueMGet(ctx, refs, positiveInt64(largest))
 	if err != nil {
 		return fmt.Errorf("read omitted payloads: %w", err)
 	}
@@ -86,4 +82,64 @@ func (c *Client) hydrateOmittedPayloads(ctx context.Context, records []FlowRecor
 		}
 	}
 	return nil
+}
+
+// GetWithPayload is [Client.Get] that also brings the payload, and the result or
+// the error of a Flow that has ended, however large they are. Use it to show
+// what a finished Flow made; to look only at the state, Get reads less.
+//
+//	order, err := client.GetWithPayload(ctx, "order-1042", "tenant-a", nil)
+//	if err != nil || order == nil {
+//		return err
+//	}
+//	switch order.State {
+//	case "completed":
+//		fmt.Println(order.Payload, "became", order.Result)
+//	case "failed":
+//		fmt.Println(order.Payload, "failed with", order.Error)
+//	}
+func (c *Client) GetWithPayload(ctx context.Context, id string, partitionKey string, values []string) (*FlowRecord, error) {
+	record, err := c.get(ctx, id, partitionKey, values, true)
+	if err != nil || record == nil {
+		return nil, err
+	}
+	var targets []*any
+	var refs []string
+	var largest int64
+	for _, stored := range []struct {
+		name  string
+		value *any
+	}{{"payload", &record.Payload}, {"result", &record.Result}, {"error", &record.Error}} {
+		omitted, err := responseFlag(record.Raw[stored.name+"_omitted"])
+		if err != nil {
+			return nil, err
+		}
+		ref := asString(record.Raw[stored.name+"_ref"])
+		if !omitted || ref == "" {
+			continue
+		}
+		size, err := optionalResponseInt64(record.Raw, stored.name+"_size")
+		if err != nil {
+			return nil, err
+		}
+		refs, targets, largest = append(refs, ref), append(targets, stored.value), max(largest, size)
+	}
+	if len(refs) == 0 {
+		return record, nil
+	}
+	read, err := c.ValueMGet(ctx, refs, positiveInt64(largest))
+	if err != nil {
+		return nil, fmt.Errorf("read omitted values: %w", err)
+	}
+	for index, value := range read {
+		*targets[index] = value
+	}
+	return record, nil
+}
+
+func positiveInt64(value int64) *int64 {
+	if value <= 0 {
+		return nil
+	}
+	return &value
 }

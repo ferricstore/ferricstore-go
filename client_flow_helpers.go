@@ -9,6 +9,14 @@ func valueOrNow(value int64) int64 {
 	return nowMS()
 }
 
+// appendTime adds a time that the caller chose. Without one the server's own
+// clock counts, which is right also when this machine's clock is not.
+func appendTime(args *[]any, name string, value int64) {
+	if value != 0 {
+		*args = append(*args, name, value)
+	}
+}
+
 func mixedPartition(partitionKey string) string {
 	if partitionKey == "" {
 		return "MIXED"
@@ -72,6 +80,9 @@ func appendClaimedItems(args *[]any, partitionKey string, items []ClaimedItem) {
 	}
 }
 
+// noLeaseToken stands for the lease of a Flow that nobody holds.
+const noLeaseToken = "-"
+
 func appendFencedItems(args *[]any, partitionKey string, items []FencedItem, includeLease bool) {
 	*args = append(*args, "ITEMS")
 	mixed := partitionKey == ""
@@ -83,7 +94,11 @@ func appendFencedItems(args *[]any, partitionKey string, items []FencedItem, inc
 		}
 		*args = append(*args, item.FencingToken)
 		if includeLease {
-			*args = append(*args, item.LeaseToken)
+			lease := item.LeaseToken
+			if lease == "" {
+				lease = noLeaseToken
+			}
+			*args = append(*args, lease)
 		}
 	}
 }

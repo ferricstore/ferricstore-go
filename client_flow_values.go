@@ -28,7 +28,8 @@ func (c *Client) ValuePut(ctx context.Context, value any, opt ValuePutOptions) (
 	if err != nil {
 		return nil, err
 	}
-	args := []any{"FLOW.VALUE.PUT", encoded, "NOW", valueOrNow(opt.NowMS)}
+	args := []any{"FLOW.VALUE.PUT", encoded}
+	appendTime(&args, "NOW", opt.NowMS)
 	appendOpt(&args, "PARTITION", opt.PartitionKey)
 	appendOpt(&args, "OWNER_FLOW_ID", opt.OwnerFlowID)
 	appendOpt(&args, "NAME", opt.Name)

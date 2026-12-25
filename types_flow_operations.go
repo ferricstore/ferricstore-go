@@ -217,6 +217,12 @@ type PolicyOptions struct {
 	// MaxReleases is how often a Flow may be released, 0 to 1,000,000; past it
 	// a release counts as a retry. Nil keeps the server's value, 100 at first.
 	MaxReleases *int64
+	// RetentionTTLMS is how long an ended Flow stays readable, in milliseconds;
+	// 0 keeps the present time.
+	RetentionTTLMS int64
+	// HistoryMaxEvents is how many events of its history a Flow keeps; 0 keeps
+	// the present number.
+	HistoryMaxEvents int64
 	// Retry is the retry policy of the type; nil keeps the present one.
 	Retry *RetryPolicy
 	// States holds retry policies for single states. Use StatePolicies when a
@@ -231,8 +237,10 @@ type PolicyOptions struct {
 	// there is none yet. A policy that has changed gives a
 	// [StalePolicyGenerationError].
 	ExpectedGeneration *int64
-	// StatePolicies holds the policies of single states, with their Mode. A
-	// state may be in States or here, not in both.
+	// StatePolicies holds the policies of single states, with their Mode and
+	// how many may run at once. A state may be in States or here, not in both.
+	// MaxRunning of a state does not go together with RetentionTTLMS and
+	// HistoryMaxEvents of the type: set those in a call of their own.
 	StatePolicies map[string]FlowStatePolicy
 	// IndexedAttributes are up to 3 attribute names that searches and counts
 	// can use. nil keeps the present ones, and an empty list removes them.
@@ -274,9 +282,8 @@ type CompleteOptions struct {
 	// NowMS replaces the client's clock, for tests. ferricstore2 ignores it and
 	// uses its own clock.
 	NowMS int64
-	// ReturnRecord has no effect with present servers, which answer without the
-	// Flow: the call returns nil. Read the Flow with [Client.Get] when you need
-	// it.
+	// ReturnRecord makes the call return the Flow after the change, which costs
+	// a second request.
 	ReturnRecord bool
 	// StateMeta holds facts about the end state, up to 16.
 	StateMeta map[string]any
@@ -360,9 +367,8 @@ type RetryOptions struct {
 	// NowMS replaces the client's clock, for tests. ferricstore2 ignores it and
 	// uses its own clock.
 	NowMS int64
-	// ReturnRecord has no effect with present servers, which answer without the
-	// Flow: the call returns nil. Read the Flow with [Client.Get] when you need
-	// it.
+	// ReturnRecord makes the call return the Flow after the change, which costs
+	// a second request.
 	ReturnRecord bool
 	// StateMeta holds facts about the state the Flow goes to, up to 16.
 	StateMeta map[string]any
@@ -401,9 +407,8 @@ type FailOptions struct {
 	// NowMS replaces the client's clock, for tests. ferricstore2 ignores it and
 	// uses its own clock.
 	NowMS int64
-	// ReturnRecord has no effect with present servers, which answer without the
-	// Flow: the call returns nil. Read the Flow with [Client.Get] when you need
-	// it.
+	// ReturnRecord makes the call return the Flow after the change, which costs
+	// a second request.
 	ReturnRecord bool
 	// StateMeta holds facts about the end state, up to 16.
 	StateMeta map[string]any
@@ -443,9 +448,8 @@ type CancelOptions struct {
 	// NowMS replaces the client's clock, for tests. ferricstore2 ignores it and
 	// uses its own clock.
 	NowMS int64
-	// ReturnRecord has no effect with present servers, which answer without the
-	// Flow: the call returns nil. Read the Flow with [Client.Get] when you need
-	// it.
+	// ReturnRecord makes the call return the Flow after the change, which costs
+	// a second request.
 	ReturnRecord bool
 	// StateMeta holds facts about the end state, up to 16.
 	StateMeta map[string]any
@@ -782,8 +786,8 @@ type ReadOptions struct {
 	// State is the state to look at. Empty means "queued" for [Client.List] and
 	// the counts, and "any" looks at every state if you also give an attribute.
 	State string
-	// TerminalOnly set to true makes [Client.List] return Flows that have
-	// ended.
+	// TerminalOnly set to true makes [Client.List], [Client.ByParent] and its
+	// siblings return Flows that have ended.
 	TerminalOnly *bool
 	// IncludeCold also counts what FerricStore has moved from memory to disk;
 	// ferricstore2 ignores it. Lists of Flows refuse it.
@@ -880,15 +884,17 @@ type SpawnChildrenOptions struct {
 	// nothing.
 	GroupID string
 	// Wait is "all" to wait for every child, "any" to go on after the first
-	// that completes, or "none". Empty means "all".
+	// that completes, or "none", which moves the parent to Success at once.
+	// Empty means "all".
 	Wait string
 	// WaitState is the state the parent waits in. Choose one that no worker
 	// claims. It is needed unless Wait is "none".
 	WaitState string
-	// Success is the state the parent goes to when the wait is over.
+	// Success is the state the parent goes to when the wait is over. It is
+	// needed.
 	Success string
 	// Failure is the state the parent goes to when a child fails and
-	// OnChildFailed is not "ignore".
+	// OnChildFailed is not "ignore". It is needed unless Wait is "none".
 	Failure string
 	// FromState checks the state of the parent first: "running" when a worker
 	// holds it. Empty does not check.

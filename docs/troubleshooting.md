@@ -69,16 +69,15 @@ func main() {
 | the type and the state | they must be exactly those of the Flow. A queue worker takes the state `queued`, a workflow worker the states with a handler |
 | `next_run_at_ms` of the Flow | it is not due yet: a `RunAtMS` in the future, or the wait after a retry |
 | `state` is `running` | another worker holds it, or held it and crashed. It comes back when the lease ends |
-| the clock of your machine | FerricStore compares the time of the Flow with the time your client sends. A clock that is behind sees no due work |
-| `GOVERNANCE_LIMIT_EXCEEDED` | the type's policy lets no more run at once; ask for fewer at a time |
+| `MaxRunning` of the type's policy | when so many run already, a worker waits without a word. A claim of your own gets a [`GovernanceError`](governance.md#refusals): ask for fewer at a time |
 | the address | another server, or another `--data-dir`, has other Flows |
 
 ## Work is done twice
 
-- **The handler takes longer than the lease.** The history shows two `claimed`
-  events, and the first worker gets `ERR stale flow lease`. Raise `LeaseMS`, or
-  [extend the lease](production.md#leases). Remember that a batch shares one lease
-  time.
+- **The lease ended while somebody worked on it.** The history shows two `claimed`
+  events, and the first worker counts a `Lost` Flow. Workers extend their leases, so
+  their machine was asleep or cut off, or `LeaseRenewal` is false. A loop of your own
+  has to [extend the lease](production.md#leases) itself.
 - **The worker died after the work and before it said so.** Nothing can prevent
   this; [make the step safe to repeat](concepts.md#a-step-can-run-twice).
 - **Two Flows for one thing.** Use an id made of what the work is, such as

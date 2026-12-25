@@ -79,19 +79,15 @@ func TestReleaseInstructionsUseGuardedWorkflowInsteadOfManualTagPush(t *testing.
 	}
 }
 
-func TestDurableStepDocsDistinguishClientAndServerTime(t *testing.T) {
+func TestDocsSayWhichClockCounts(t *testing.T) {
 	contents, err := os.ReadFile("docs/workflows.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	docs := strings.Join(strings.Fields(string(contents)), " ")
-	for _, text := range []string{
-		"client process wall clock",
-		"FerricStore evaluates the supplied `NOW`",
-		"server time is not returned",
-	} {
+	for _, text := range []string{"The server's clock counts", "Only the `...Many` calls send your machine's time"} {
 		if !strings.Contains(docs, text) {
-			t.Errorf("durable-step clock documentation is missing %q", text)
+			t.Errorf("the clock documentation is missing %q", text)
 		}
 	}
 }

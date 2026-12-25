@@ -240,6 +240,12 @@ func blockingCommandBudget(args []any) nativeRequestBudget {
 		if len(values) > 0 {
 			value, unit = values[len(values)-1], time.Millisecond
 		}
+	case "FETCH_OR_COMPUTE":
+		// Another caller may be computing the value: the server waits for it,
+		// no longer than the value may live.
+		if len(values) > 1 {
+			value, unit = values[1], time.Millisecond
+		}
 	case "FLOW.CLAIM_DUE", "FLOW.SCHEDULE.FIRE_DUE":
 		for i := 0; i+1 < len(values); i++ {
 			if strings.EqualFold(asString(values[i]), "BLOCK") {
@@ -256,7 +262,7 @@ func blockingCommandBudget(args []any) nativeRequestBudget {
 		return nativeRequestBudget{}
 	}
 	if n == 0 {
-		if name == "FLOW.CLAIM_DUE" {
+		if name == "FLOW.CLAIM_DUE" || name == "FLOW.SCHEDULE.FIRE_DUE" {
 			return nativeRequestBudget{}
 		}
 		return nativeRequestBudget{disableDefault: true}

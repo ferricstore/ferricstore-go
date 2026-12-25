@@ -348,19 +348,17 @@ func buildFlowLineageQuery(field, id string, opt ReadOptions) (string, map[strin
 	if err := validateFlowQueryReadOptions(opt); err != nil {
 		return "", nil, err
 	}
-	if len(opt.Attributes) > 0 {
-		return "", nil, errors.New("FLOW.QUERY lineage does not support attribute predicates")
-	}
 	builder, err := newFlowCollectionQuery(opt.PartitionKey, opt.Count, opt.Rev, "updated_at_ms")
 	if err != nil {
 		return "", nil, err
 	}
 	builder.addEquality(field, "lineage_id", id)
-	if opt.State != "" && opt.State != "any" {
-		builder.addEquality("state", "state", opt.State)
-	}
 	if opt.TerminalOnly != nil && *opt.TerminalOnly {
-		return "", nil, errors.New("terminal_only cannot be combined with a lineage query")
+		if err := addFlowTerminalPredicate(builder, opt.State); err != nil {
+			return "", nil, err
+		}
+	} else if opt.State != "" && opt.State != "any" {
+		builder.addEquality("state", "state", opt.State)
 	}
 	builder.addAttributes(opt.Attributes)
 	if err := builder.addUpdatedWindow(opt.FromMS, opt.ToMS); err != nil {

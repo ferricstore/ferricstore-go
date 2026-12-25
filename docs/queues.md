@@ -125,16 +125,17 @@ handler returned:
 | Option | What it is for | Left out |
 |---|---|---|
 | `Concurrency` | how many handlers run at the same time | 1 |
-| `BatchSize` | how many jobs one claim takes. Not many more than run at once: the others wait, with their leases running | 10 |
-| `LeaseMS` | how long a job is held. Longer than the slowest handler, batch included: the worker does not extend it | 30,000 |
+| `BatchSize` | how many jobs one claim takes. Not many more than run at once: the others wait here, while another machine may be idle | 10 |
+| `LeaseMS` | how long the jobs of a crashed worker wait for another one. Handlers may take longer: the worker extends the [lease](production.md#leases) | 30,000 |
 | `PartitionKey` | the partition to work on, or `"ANY"` for all of them | jobs added without a partition |
 | `ErrorPolicy` | what a handler's error means: `ErrorPolicyRetry`, `ErrorPolicyFail`, or `ErrorPolicyReturn` to stop the worker and hand you the error | `ErrorPolicyRetry` |
 
 There are three ways to run one:
 
 - `RunOnce(ctx)` handles one batch and returns. For tests and cron jobs.
-- `RunForever(ctx, interval)` works until the context ends, or the first error of
-  the server.
+- `RunForever(ctx, interval)` works until the context ends. When the server is gone,
+  it asks again until it is back. An error it returns means that going on would not
+  help: a wrong password, or a server that was never reached.
 - `Start(ctx, interval)` does the same in the background, and returns a handle
   with `Drain`, `Stop`, `Join` and `Stats`.
 

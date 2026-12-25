@@ -68,6 +68,7 @@ func (c *Client) SetPolicy(ctx context.Context, flowType string, opt PolicyOptio
 	if opt.IndexedStateMeta != "" || opt.IndexedStateMetaSet {
 		args = append(args, "INDEXED_STATE_META", opt.IndexedStateMeta)
 	}
+	appendPolicyRetention(&args, opt.RetentionTTLMS, opt.HistoryMaxEvents)
 	if opt.Retry != nil {
 		appendRetryPolicy(&args, *opt.Retry)
 	}
@@ -86,8 +87,14 @@ func (c *Client) SetPolicy(ctx context.Context, flowType string, opt PolicyOptio
 			}
 			appendOpt(&args, "MODE", mode)
 		}
+		appendPolicyRetention(&args, policy.RetentionTTLMS, policy.HistoryMaxEvents)
 		if policy.Retry != nil {
 			appendRetryPolicy(&args, *policy.Retry)
+		}
+		if policy.MaxRunning != 0 {
+			args = append(args, "GOVERNANCE", map[string]any{
+				"limits": map[string]any{"running": map[string]any{"limit": policy.MaxRunning}},
+			})
 		}
 	}
 	value, err := c.typedReply(ctx, args...)
@@ -123,6 +130,9 @@ func canonicalizePolicyMetadataKeys(opt PolicyOptions) PolicyOptions {
 }
 
 func validateAppliedPolicy(policy map[string]any, opt PolicyOptions) error {
+	if err := validateAppliedRetention(policy["retention"], opt.RetentionTTLMS, opt.HistoryMaxEvents, "type"); err != nil {
+		return err
+	}
 	if opt.MaxActiveMS == nil && opt.MaxReleases == nil && opt.Retry == nil && len(opt.States) == 0 && len(opt.StatePolicies) == 0 && opt.IndexedAttributes == nil && opt.IndexedStateMeta == "" && !opt.IndexedStateMetaSet {
 		return nil
 	}
@@ -188,6 +198,7 @@ func validateAppliedPolicy(policy map[string]any, opt PolicyOptions) error {
 		}
 	}
 	for state, expected := range opt.StatePolicies {
+		scope := "state " + state
 		stateValue, exists := states[state]
 		if !exists {
 			return fmt.Errorf("FLOW.POLICY.SET response omitted state policy %q", state)
@@ -200,10 +211,48 @@ func validateAppliedPolicy(policy map[string]any, opt PolicyOptions) error {
 			return fmt.Errorf("FLOW.POLICY.SET response omitted state policy %q mode %s", state, expected.Mode)
 		}
 		if expected.Retry != nil {
-			if err := validateAppliedRetryPolicy(statePolicy["retry"], *expected.Retry, "state "+state); err != nil {
+			if err := validateAppliedRetryPolicy(statePolicy["retry"], *expected.Retry, scope); err != nil {
 				return err
 			}
 		}
+		if err := validateAppliedRetention(
+			statePolicy["retention"], expected.RetentionTTLMS, expected.HistoryMaxEvents, scope,
+		); err != nil {
+			return err
+		}
+		if err := validateAppliedMaxRunning(statePolicy["governance"], expected.MaxRunning, state); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateAppliedRetention(value any, ttlMS, historyMaxEvents int64, scope string) error {
+	if ttlMS == 0 && historyMaxEvents == 0 {
+		return nil
+	}
+	retention, err := appliedPolicyMap(value)
+	if err != nil {
+		return fmt.Errorf("FLOW.POLICY.SET response omitted %s retention: %w", scope, err)
+	}
+	if ttlMS != 0 && asInt64(retention["ttl_ms"]) != ttlMS {
+		return fmt.Errorf("FLOW.POLICY.SET response omitted %s retention ttl_ms %d", scope, ttlMS)
+	}
+	if historyMaxEvents != 0 && asInt64(retention["history_max_events"]) != historyMaxEvents {
+		return fmt.Errorf("FLOW.POLICY.SET response omitted %s history_max_events %d", scope, historyMaxEvents)
+	}
+	return nil
+}
+
+func validateAppliedMaxRunning(value any, expected int64, state string) error {
+	if expected == 0 {
+		return nil
+	}
+	for _, field := range []string{"limits", "running", "limit"} {
+		value = nativeErrorField(value, field)
+	}
+	if asInt64(value) != expected {
+		return fmt.Errorf("FLOW.POLICY.SET response omitted state %q running limit %d", state, expected)
 	}
 	return nil
 }
@@ -335,6 +384,15 @@ func (c *Client) RetentionCleanup(ctx context.Context, opt RetentionCleanupOptio
 		return nil, err
 	}
 	return nativeMap(value)
+}
+
+func appendPolicyRetention(args *[]any, ttlMS, historyMaxEvents int64) {
+	if ttlMS != 0 {
+		appendOpt(args, "RETENTION_TTL_MS", ttlMS)
+	}
+	if historyMaxEvents != 0 {
+		appendOpt(args, "HISTORY_MAX_EVENTS", historyMaxEvents)
+	}
 }
 
 func appendRetryPolicy(args *[]any, policy RetryPolicy) {

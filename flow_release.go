@@ -167,7 +167,8 @@ func (c *Client) Release(ctx context.Context, opt ReleaseOptions) error {
 	if err := validateRelease(opt.RunAtMS, opt.Reason); err != nil {
 		return err
 	}
-	args := []any{"FLOW.RELEASE", opt.ID, opt.LeaseToken, "FENCING", opt.FencingToken, "NOW", valueOrNow(opt.NowMS)}
+	args := []any{"FLOW.RELEASE", opt.ID, opt.LeaseToken, "FENCING", opt.FencingToken}
+	appendTime(&args, "NOW", opt.NowMS)
 	appendOpt(&args, "PARTITION", opt.PartitionKey)
 	appendRelease(&args, opt.RunAtMS, opt.Reason)
 	return c.typedStatus(ctx, args...)
@@ -255,11 +256,11 @@ func releasedItems(value any, items []ClaimedItem) (int, error) {
 		if isOK(reply) {
 			continue
 		}
-		failure, ok := reply.([]any)
-		if !ok || len(failure) != 2 || !strings.EqualFold(asString(failure[0]), "error") {
+		message, refused := batchItemRefusal(reply)
+		if !refused {
 			return 0, fmt.Errorf("FLOW.RELEASE_MANY reply %d is neither an acknowledgement nor an error", index)
 		}
-		rejected.Failures = append(rejected.Failures, ReleaseItemFailure{Item: items[index], Message: asString(failure[1])})
+		rejected.Failures = append(rejected.Failures, ReleaseItemFailure{Item: items[index], Message: message})
 	}
 	if len(rejected.Failures) > 0 {
 		return len(items) - len(rejected.Failures), &rejected

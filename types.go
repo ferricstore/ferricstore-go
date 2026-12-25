@@ -41,6 +41,10 @@ type FlowRecord struct {
 	// instead. Claims and StartAndClaim fill such payloads themselves unless
 	// the caller set PayloadMaxBytes.
 	PayloadOmitted bool
+	// Result is what the worker stored when it completed the Flow, decoded by
+	// the client's [Codec]. [Client.GetWithPayload] brings it; other reads leave
+	// it nil.
+	Result any
 	// Error is what the last failed attempt stored, decoded by the client's
 	// [Codec]. The errors of this package's workers arrive as a map with
 	// "message" and "type".
@@ -135,9 +139,11 @@ type CreateItem struct {
 type ChildSpec struct {
 	// ID is the name of the child, such as "order-1042:invoice".
 	ID string
-	// Type is the kind of work of the child, which its own workers claim by. The
-	// child starts in the state "queued", so a [Workflow] for it begins there.
+	// Type is the kind of work of the child, which its own workers claim by.
 	Type string
+	// State is the state the child starts in; empty means "queued". Name the
+	// first state of its [Workflow] when that is another one.
+	State string
 	// Payload is the input of the child, encoded by the client's [Codec].
 	Payload any
 	// PartitionKey is the partition of the child; empty means that of the
@@ -195,8 +201,9 @@ type FencedItem struct {
 	// FencingToken is the current number from a claim or from [Client.Get]. It
 	// is 0 before the first claim.
 	FencingToken int64
-	// LeaseToken is the token of the claim. [Client.TransitionMany] needs it,
-	// and [Client.CancelMany] does not use it.
+	// LeaseToken is the token of the claim. [Client.TransitionMany] needs it for
+	// Flows that a worker holds; leave it empty for Flows that wait.
+	// [Client.CancelMany] does not use it.
 	LeaseToken string
 	// PartitionKey is the group of the Flow. Leave it empty when the batch
 	// names one partition for all.
@@ -272,6 +279,12 @@ const (
 //		Mode:  ferricstore.FlowStateModeFIFO,
 //		Retry: &ferricstore.RetryPolicy{MaxRetries: 20, Backoff: "fixed", BaseMS: 60_000},
 //	})
+//
+// No more than five videos encode at once, over all workers and machines:
+//
+//	_, err := client.SetPolicy(ctx, "video", ferricstore.PolicyOptions{
+//		StatePolicies: map[string]ferricstore.FlowStatePolicy{"encode": {MaxRunning: 5}},
+//	})
 type FlowStatePolicy struct {
 	// Mode says whether Flows of this state run side by side or one after the
 	// other; empty keeps what the policy has.
@@ -279,6 +292,17 @@ type FlowStatePolicy struct {
 	// Retry replaces the retry policy of the type for this state; nil keeps
 	// that of the type.
 	Retry *RetryPolicy
+	// MaxRunning is how many Flows of this state may run at once, over all
+	// workers and machines; 0 keeps what the policy has. A claim that would go
+	// over it is refused with a [GovernanceError]. The workers of this package
+	// then take fewer, or wait.
+	MaxRunning int64
+	// RetentionTTLMS is how long a Flow that ended in this state stays
+	// readable, in milliseconds; 0 keeps what the policy has.
+	RetentionTTLMS int64
+	// HistoryMaxEvents is how many events of its history a Flow keeps in this
+	// state; 0 keeps what the policy has.
+	HistoryMaxEvents int64
 }
 
 // RequestContext tells a server or gateway for whom a command runs, for its

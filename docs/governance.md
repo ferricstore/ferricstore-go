@@ -100,40 +100,22 @@ workflow.State("answer", func(ctx context.Context, w ferricstore.WorkflowContext
 
 ### Flows of a type
 
-To let only five videos of a type encode at once, over all workers, set a `running`
-limit in the type's policy. The server then hands out no more than that, and nobody
-has to count. This version of the SDK has no option for it, so set it once, when you
-deploy, over the [HTTP API](configuration.md#http):
-
-```bash
-curl -u default: http://127.0.0.1:8080/v1/commands -H 'content-type: application/json' -d '
-{"commands": [{"command": "FLOW.POLICY.SET", "opcode": 542, "payload": {
-  "type": "video", "states": {"queued": {"governance": {"limits": {"running": {"limit": 5}}}}}}}]}'
-```
-
-FerricStore answers over HTTP only to a user with a password, so put the name and the
-password of one after `-u` there.
-
-- A claim gets all it asks for or nothing, so give workers of such a type a `BatchSize`
-  of 1.
-- `Workflow.InstallPolicy` puts back to its default what you do not name, and so takes the
-  limit away. Set the limit after it, or pass it `Replace: ferricstore.Bool(false)`.
-- A claim over the limit is refused, and that ends `RunForever` with an error. So start it
-  again after a moment:
+To let only five videos of a type encode at once, over all workers and machines, set
+`MaxRunning` for the state they are claimed from. The server then hands out no more
+than that, and nobody has to count:
 
 ```go
-for ctx.Err() == nil {
-	if _, err := worker.RunForever(ctx, time.Second); err != nil {
-		slog.Info("nothing to do now, or five are encoding", "reason", err)
-		time.Sleep(time.Second)
-	}
-}
+_, err := client.SetPolicy(ctx, "video", ferricstore.PolicyOptions{
+	StatePolicies: map[string]ferricstore.FlowStatePolicy{"queued": {MaxRunning: 5}},
+	Replace:       ferricstore.Bool(false), // keep the other rules of the type
+})
 ```
 
-In a loop of your own, `ferricstore2` can also let the claim wait for its turn: set
-`BlockMS` of `ClaimDueOptions` to 0. FerricStore refuses such a claim all the same. With
-several workers, FerricStore 0.12.26 may also answer `ERR flow limit record is corrupt`;
-the place that claim took is free again when its lease ends.
+The workers of this package need no change: they take fewer Flows when the limit is
+near, and wait when it is reached. In a loop of your own, a claim that asks for more
+than are free is refused as a whole, with a [`GovernanceError`](#refusals) whose reason
+is `GovernanceLimitExhausted`; ask for fewer then. This needs `ferricstore2`, or a
+FerricStore newer than 0.12.26.
 
 ### Anything else
 
@@ -295,18 +277,27 @@ Where the other system takes an idempotency key and you need only the result, a
 
 ## Refusals
 
-A refusal here is an answer, not a breakdown. On `ferricstore2` the error is a
-`NativeError` whose `Value` is a map with a `code`:
+A refusal here is an answer, not a breakdown. The error holds a `GovernanceError` that
+says which rule refused and, for a budget, when to come back:
 
-| Code | It means |
+```go
+_, err := client.BudgetReserve(ctx, "llm-tokens", 4_000, nil, nil, "order-1042:answer", nil)
+var refused *ferricstore.GovernanceError
+if errors.As(err, &refused) {
+	slog.Info("not now", "reason", refused.Reason, "again in", refused.RetryAfter)
+	return nil
+}
+return err
+```
+
+| Reason | It means |
 |---|---|
-| `GOVERNANCE_BUDGET_EXHAUSTED` | the budget has not that much left; `retry_after_ms` says when it starts anew |
-| `GOVERNANCE_LIMIT_EXCEEDED` | as many as may run are running |
-| `GOVERNANCE_CONFLICT` | it was decided otherwise before |
-| `GOVERNANCE_EFFECT_DENIED` | the effect may not be done as asked |
-
-FerricStore 0.12.26 refuses in the same cases, but this SDK cannot read its reason and
-returns `ferricstore native map contains duplicate key "code"`. Treat any error as "no".
+| `GovernanceBudgetExhausted` | the budget has not that much left; `RetryAfter` says when it starts anew |
+| `GovernanceLimitExhausted` | as many as may run are running |
+| `GovernanceCircuitOpen` | the circuit of this scope is open |
+| `GovernanceApprovalRequired` | a person has to say yes first |
+| `GovernanceEffectDenied` | the effect may not be done as asked |
+| `GovernanceUnavailable` | the server could not look; ask again |
 
 ## Seeing all of it
 

@@ -37,6 +37,9 @@ type nativeHelloContract struct {
 	maxResponseBytes     int
 	maxPipelineCommands  int
 	maxDataLanes         uint32
+	// advertisedLanes is what the server allows a connection, or 0 when it does
+	// not say.
+	advertisedLanes      uint32
 	connectionCredits    int
 	laneCredits          int
 	laneQueue            int
@@ -81,6 +84,7 @@ func (e *NativeExecutor) applyHelloContractLocked(contract nativeHelloContract) 
 	if configuredLanes == 0 {
 		configuredLanes = nativeDefaultProtocolLanes
 	}
+	e.limitWaitingLanesLocked(contract.advertisedLanes)
 	if contract.maxDataLanes == 0 || contract.maxDataLanes > configuredLanes {
 		contract.maxDataLanes = configuredLanes
 	}
@@ -178,6 +182,7 @@ func parseNativeHelloContract(value any, configuredMaxResponseBytes int) (native
 		return nativeHelloContract{}, mapErr
 	} else if raw, ok := optionalNativeCapabilityInteger(multiplexing, "max_lanes_per_connection", true); ok && raw <= math.MaxUint32 {
 		contract.maxDataLanes = uint32(raw)
+		contract.advertisedLanes = uint32(raw)
 	}
 	if flowControl, mapErr := optionalNativeCapabilityMap(capabilities, "flow_control"); mapErr != nil {
 		return nativeHelloContract{}, mapErr

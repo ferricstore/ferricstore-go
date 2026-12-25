@@ -2,6 +2,7 @@ package ferricstore
 
 import (
 	"context"
+	"errors"
 )
 
 // BudgetResult is a budget and, after a call about one reservation, that
@@ -146,21 +147,17 @@ type LimitReleaseOptions struct {
 //	}
 //	fmt.Println("left this hour:", reserved.Remaining)
 //
-// A budget that has not that much left refuses. On ferricstore2 the error holds
-// the reason, and when to come back:
+// A budget that has not that much left refuses, with a [GovernanceError] that
+// says when to come back:
 //
 //	limit, hour := int64(1_000_000), int64(time.Hour/time.Millisecond)
 //	_, err := client.BudgetReserve(ctx, "llm-tokens", 4_000, &limit, &hour, job.ID+":answer", nil)
-//	var refused ferricstore.NativeError
+//	var refused *ferricstore.GovernanceError
 //	if errors.As(err, &refused) {
-//		if reason, ok := refused.Value.(map[string]any); ok {
-//			slog.Info("no budget left", "retry_after_ms", reason["retry_after_ms"])
-//		}
+//		slog.Info("no budget left", "again in", refused.RetryAfter)
 //	}
 //
-// FerricStore 0.12.26 refuses as well, but the client cannot read its reason
-// and returns the error "ferricstore native map contains duplicate key". To cap
-// how many things run at once, use [Client.LimitLease] instead.
+// To cap how many things run at once, use [Client.LimitLease] instead.
 func (c *Client) BudgetReserve(ctx context.Context, scope string, amount int64, limit, windowMS *int64, reservationID string, nowMS *int64) (BudgetResult, error) {
 	if err := validateBudgetReserve(scope, amount, limit, windowMS, reservationID, nowMS); err != nil {
 		return BudgetResult{}, err
@@ -298,9 +295,8 @@ func (c *Client) BudgetList(ctx context.Context, scope, partitionKey string, lim
 //	}
 //	fmt.Println("may open", held.Lease.Available, "connections")
 //
-// To cap how many Flows of a type run at once you need none of this: the policy
-// of a type has a "running" limit. This package has no option for it, so set it
-// over the server's HTTP API. For an amount per hour use
+// To cap how many Flows of a state run at once you need none of this: set
+// MaxRunning in a [FlowStatePolicy]. For an amount per hour use
 // [Client.BudgetReserve].
 func (c *Client) LimitLease(ctx context.Context, scope string, shardID, amount, ttlMS int64, limit, nowMS *int64) (LimitResult, error) {
 	if err := validateLimitLease(scope, shardID, amount, ttlMS, limit, nowMS); err != nil {
@@ -324,16 +320,54 @@ func (c *Client) LimitLease(ctx context.Context, scope string, shardID, amount, 
 //	})
 //	// connect to the database here
 //
-// When the credits are used up the command is refused. On ferricstore2 the
-// error is a [NativeError] whose Value holds the code
-// "GOVERNANCE_LIMIT_EXCEEDED"; from FerricStore 0.12.26 the client cannot read
-// the reason.
+// When the credits are used up the command is refused with a [GovernanceError]
+// whose Reason is [GovernanceLimitExhausted]. To have credits come back by
+// themselves when the process dies, use [Client.LimitSpendWithOptions].
 func (c *Client) LimitSpend(ctx context.Context, scope string, shardID, amount int64, nowMS *int64) (LimitResult, error) {
-	if err := validateLimitMutation(scope, shardID, amount, nowMS); err != nil {
+	return c.LimitSpendWithOptions(ctx, scope, LimitSpendOptions{ShardID: shardID, Amount: amount, NowMS: nowMS})
+}
+
+// LimitSpendOptions says which credits [Client.LimitSpendWithOptions] uses.
+//
+//	// one connection, for a minute at most
+//	one := ferricstore.LimitSpendOptions{ShardID: 0, Amount: 1, TTLMS: 60_000}
+type LimitSpendOptions struct {
+	// ShardID is the number that leased the credits.
+	ShardID int64
+	// Amount is how many credits to use, 1 to 1,000.
+	Amount int64
+	// TTLMS gives the credits back by themselves after this many milliseconds,
+	// for when the process dies before it does. 0 keeps them until
+	// [Client.LimitRelease].
+	TTLMS int64
+	// NowMS replaces the server's clock, for tests. ferricstore2 ignores it.
+	NowMS *int64
+}
+
+// LimitSpendWithOptions is [Client.LimitSpend] with a time after which the
+// credits go back by themselves.
+//
+//	spent, err := client.LimitSpendWithOptions(ctx, "old-db", ferricstore.LimitSpendOptions{
+//		ShardID: 0, Amount: 1, TTLMS: 60_000,
+//	})
+//	var refused *ferricstore.GovernanceError
+//	if errors.As(err, &refused) {
+//		return nil // all are in use: try later
+//	}
+//	if err != nil {
+//		return err
+//	}
+//	fmt.Println(len(spent.ReservationIDs), "to give back when the work is done")
+func (c *Client) LimitSpendWithOptions(ctx context.Context, scope string, opt LimitSpendOptions) (LimitResult, error) {
+	if err := validateLimitMutation(scope, opt.ShardID, opt.Amount, opt.NowMS); err != nil {
 		return LimitResult{}, err
 	}
-	args := []any{"FLOW.LIMIT.SPEND", scope, "SHARD_ID", shardID, "AMOUNT", amount}
-	appendInt64Ptr(&args, "NOW", nowMS)
+	if opt.TTLMS < 0 {
+		return LimitResult{}, errors.New("flow limit ttl milliseconds must be positive")
+	}
+	args := []any{"FLOW.LIMIT.SPEND", scope, "SHARD_ID", opt.ShardID, "AMOUNT", opt.Amount}
+	appendTime(&args, "TTL_MS", opt.TTLMS)
+	appendInt64Ptr(&args, "NOW", opt.NowMS)
 	return limitResult(c.typedReply(ctx, args...))
 }
 

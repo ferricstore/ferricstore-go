@@ -2,6 +2,7 @@ package ferricstore
 
 import (
 	"context"
+	"slices"
 )
 
 // SpawnChildren starts a group of children for a Flow and parks the parent
@@ -27,7 +28,8 @@ func (c *Client) SpawnChildren(ctx context.Context, opt SpawnChildrenOptions) (a
 	if err := validateSpawnChildrenOptions(opt); err != nil {
 		return nil, err
 	}
-	args := []any{"FLOW.SPAWN_CHILDREN", opt.ID, "GROUP", opt.GroupID, "WAIT", opt.Wait, "NOW", valueOrNow(opt.NowMS)}
+	args := []any{"FLOW.SPAWN_CHILDREN", opt.ID, "GROUP", opt.GroupID, "WAIT", opt.Wait}
+	appendTime(&args, "NOW", opt.NowMS)
 	appendOpt(&args, "PARTITION", opt.PartitionKey)
 	appendOpt(&args, "LEASE_TOKEN", opt.LeaseToken)
 	appendInt64Ptr(&args, "FENCING", opt.FencingToken)
@@ -42,7 +44,8 @@ func (c *Client) SpawnChildren(ctx context.Context, opt SpawnChildrenOptions) (a
 	}
 	mixed := anyChildPartition(opt.Children)
 	mappedChildren := anyChildMaxActive(opt.Children) ||
-		anyChildAttributes(opt.Children) || anyChildStateMeta(opt.Children)
+		anyChildAttributes(opt.Children) || anyChildStateMeta(opt.Children) ||
+		slices.ContainsFunc(opt.Children, func(child ChildSpec) bool { return child.State != "" })
 	extended := anyChildValues(opt.Children)
 	if mappedChildren {
 		args = append(args, "ITEMS_MAPS", len(opt.Children))

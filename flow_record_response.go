@@ -21,6 +21,9 @@ func recordsFromNative(value any, codec Codec) ([]FlowRecord, error) {
 	return records, nil
 }
 
+// recordsOrNil reads the answer of a batch command: records, or nil when the
+// server only says that it took all of them. Its error is a [flowBatchRefusals]
+// when the server refused some.
 func recordsOrNil(value any, codec Codec, expected int) ([]FlowRecord, error) {
 	if value == nil {
 		return nil, fmt.Errorf("expected %d flow batch results, got nil", expected)
@@ -43,6 +46,14 @@ func recordsOrNil(value any, codec Codec, expected int) ([]FlowRecord, error) {
 	// does not encode a per-item count.
 	if isOK(value) {
 		return nil, nil
+	}
+	if items, ok := value.([]any); ok {
+		if refusals := batchRefusals(items); refusals != nil {
+			if len(items) != expected {
+				return nil, fmt.Errorf("flow batch returned %d answers, expected %d", len(items), expected)
+			}
+			return nil, refusals
+		}
 	}
 	records, err := recordsFromNative(value, codec)
 	if err != nil {
@@ -117,6 +128,10 @@ func recordFromMap(m map[string]any, codec Codec) (FlowRecord, error) {
 	payload, err := decodeValue(codec, m["payload"])
 	if err != nil {
 		return FlowRecord{}, fmt.Errorf("decode flow payload: %w", err)
+	}
+	result, err := decodeValue(codec, m["result"])
+	if err != nil {
+		return FlowRecord{}, fmt.Errorf("decode flow result: %w", err)
 	}
 	reference, err := payloadReference(m)
 	if err != nil {
@@ -202,6 +217,7 @@ func recordFromMap(m map[string]any, codec Codec) (FlowRecord, error) {
 		PayloadRef:       reference.ref,
 		PayloadSize:      reference.size,
 		PayloadOmitted:   reference.omitted,
+		Result:           result,
 		Error:            flowError,
 		FailureReason:    failureReason,
 		MaxActiveMS:      maxActiveMS,

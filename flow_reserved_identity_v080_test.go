@@ -112,21 +112,21 @@ func TestV080FlowMutationsRejectReservedScheduleIdentitiesBeforeWork(t *testing.
 		}},
 		{name: "spawn parent id", run: func(c *Client) error {
 			_, err := c.SpawnChildren(ctx, SpawnChildrenOptions{
-				ID: v080ReservedScheduleID, PartitionKey: "p", Success: "done", Failure: "failed",
+				ID: v080ReservedScheduleID, PartitionKey: "p", Success: "done", Failure: "failed", WaitState: "waiting",
 				FencingToken: Int64(1), Children: []ChildSpec{{ID: "child-1", Type: "order"}},
 			})
 			return err
 		}},
 		{name: "spawn child id", run: func(c *Client) error {
 			_, err := c.SpawnChildren(ctx, SpawnChildrenOptions{
-				ID: "parent-1", PartitionKey: "p", Success: "done", Failure: "failed",
+				ID: "parent-1", PartitionKey: "p", Success: "done", Failure: "failed", WaitState: "waiting",
 				FencingToken: Int64(1), Children: []ChildSpec{{ID: v080ReservedScheduleID, Type: "order"}},
 			})
 			return err
 		}},
 		{name: "spawn child type", run: func(c *Client) error {
 			_, err := c.SpawnChildren(ctx, SpawnChildrenOptions{
-				ID: "parent-1", PartitionKey: "p", Success: "done", Failure: "failed",
+				ID: "parent-1", PartitionKey: "p", Success: "done", Failure: "failed", WaitState: "waiting",
 				FencingToken: Int64(1), Children: []ChildSpec{{ID: "child-1", Type: v080ReservedScheduleType}},
 			})
 			return err
