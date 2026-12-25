@@ -175,7 +175,8 @@ if err != nil {
 }
 ```
 
-Read it with `ValueMGet`. [examples/value_refs](../examples/value_refs/main.go) is a
+Only Flows of the partition it was stored for can refer to it; for others the server
+refuses it with `CROSSSLOT`. Read it with `ValueMGet`. [examples/value_refs](../examples/value_refs/main.go) is a
 complete program.
 
 ## Attributes and state meta

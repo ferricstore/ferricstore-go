@@ -74,8 +74,8 @@ packing, paid with ch_77
 | Option | What it is for |
 |---|---|
 | `Signal` | what happened, in a word of your own: `paid`, `approved`, `file_arrived` |
-| `IfStates` | the states in which the signal makes sense. In any other one it is refused, and nothing changes |
-| `TransitionTo` | the state to move to. Name the states it may come from in `IfStates`. Left out, the signal is only written down |
+| `IfStates` | with `TransitionTo`: the states it may move the Flow from. In any other one the signal is refused, and nothing changes. A signal that moves nothing is not checked |
+| `TransitionTo` | the state to move to. It needs `IfStates`. Left out, the signal is only written down |
 | `IdempotencyKey` | the event's own id. Webhooks come twice; the second one then changes nothing |
 | `Values` | [named values](values.md#named-values) to leave with the Flow |
 | `RunAtMS` | with a move: do not start the next step before this time |
