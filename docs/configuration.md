@@ -70,7 +70,9 @@ error of that command.
 
 - one connection for each client, over which many commands run at once;
 - 30 seconds for a command, unless its context ends sooner. The time a blocking
-  command asks to wait comes on top;
+  command asks to wait comes on top, and an indefinite wait (`BlockMS` of `0`, or
+  `0` on blocking list/stream reads) disables the default timeout so only your
+  context ends it;
 - a sign of life every 30 seconds when nothing else is sent;
 - one more try when a connection cannot be opened;
 - no batching that you did not ask for;
@@ -175,7 +177,8 @@ What differs from a native connection:
   [push](push.md), `AUTH` and `CLIENT`.
 - A `Pipeline` is one request, with an answer or an error for each command.
 - A command that waits, such as a claim with `BlockMS`, is one long request. Your
-  timeout grows by that wait; a gateway in between may still cut it off.
+  timeout grows by that wait (or is disabled when `BlockMS` is `0`, leaving your
+  context in charge); a gateway in between may still cut it off.
 - Connections are kept open and used again.
 
 **Redirects.** The client follows a redirect, and sends the password, the headers
@@ -326,6 +329,8 @@ things need more:
 | HTTP | FerricStore 0.11.11, or `ferricstore2` |
 | the reason of a [rewind](retries.md#failed-flows) in the history | FerricStore 0.11.19, or `ferricstore2` |
 | the short form of large `XADD` and `PUBLISH` batches, chosen by itself | FerricStore 0.11.24 |
+| [forks](history.md#trying-another-way) (`Fork`, `ForkGet`, `ForkCancel`) | FerricStore 0.12.25, or `ferricstore2` |
+| state [running limits](governance.md#flows-of-a-type) (`MaxRunning`), and combining `RetentionTTLMS` or `HistoryMaxEvents` with `MaxRunning` or `MaxReleases` | FerricStore 0.12.27, or `ferricstore2` |
 | `CompleteAndClaim` as one command, [push](push.md) | `ferricstore2` 0.2.2 |
 | `Release`, `Drain` | `ferricstore2` 0.2.11 |
 | [preferred partitions](queues.md#taking-some-work-first) | `ferricstore2` 0.2.12 |

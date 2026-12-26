@@ -131,7 +131,8 @@ func WithHTTPBasicAuth(username, password string) HTTPOption {
 
 // WithHTTPTimeout limits one request, including the wait for a free connection.
 // The default is 30 seconds, and the value must be above 0. The time that a
-// blocking command asks to wait is added to it.
+// blocking command asks to wait is added to it, and an indefinite wait (such as
+// BlockMS of 0) disables the default timeout so only the call's context ends it.
 //
 //	client, err := ferricstore.NewClientFromURL("https://flows.example.com",
 //		ferricstore.WithHTTPOptions(ferricstore.WithHTTPTimeout(5*time.Second)))

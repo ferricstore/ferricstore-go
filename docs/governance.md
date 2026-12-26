@@ -114,8 +114,8 @@ _, err := client.SetPolicy(ctx, "video", ferricstore.PolicyOptions{
 The workers of this package need no change: they take fewer Flows when the limit is
 near, and wait when it is reached. In a loop of your own, a claim that asks for more
 than are free is refused as a whole, with a [`GovernanceError`](#refusals) whose reason
-is `GovernanceLimitExhausted`; ask for fewer then. This needs `ferricstore2`, or a
-FerricStore newer than 0.12.26.
+is `GovernanceLimitExhausted`; ask for fewer then. This needs `ferricstore2`, or
+FerricStore 0.12.27 or newer.
 
 ### Anything else
 

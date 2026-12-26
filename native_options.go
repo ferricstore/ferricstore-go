@@ -130,7 +130,8 @@ func WithNativeTLS(config *tls.Config) NativeOption {
 // WithNativeTimeout limits how long one command may take, and how long
 // connecting may take. The default is 30 seconds; 0 or less means no limit, and
 // then only the context of each call ends it. The time that a blocking command
-// asks to wait is added to the limit.
+// asks to wait is added to the limit, and an indefinite wait (such as BlockMS
+// of 0) disables the default timeout so only the call's context ends it.
 //
 //	client := ferricstore.NewClient("127.0.0.1:6388", ferricstore.WithNativeOptions(
 //		ferricstore.WithNativeTimeout(3*time.Second), // answer a web request in time

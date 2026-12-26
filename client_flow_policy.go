@@ -50,6 +50,11 @@ func (c *Client) InstallRetryPolicy(ctx context.Context, flowType string, retry 
 // It returns the policy as it now is. With ExpectedGeneration, a policy that
 // somebody else changed gives an error that matches [ErrStalePolicyGeneration]:
 // read it again with [Client.PolicyGet] and decide.
+//
+// Setting RetentionTTLMS or HistoryMaxEvents alone stays compatible with
+// FerricStore 0.11.4 and newer (using the text command). Combining
+// RetentionTTLMS or HistoryMaxEvents with MaxRunning or MaxReleases uses the
+// typed map form and requires FerricStore 0.12.27 or newer, or ferricstore2.
 func (c *Client) SetPolicy(ctx context.Context, flowType string, opt PolicyOptions) (PolicySnapshot, error) {
 	opt = canonicalizePolicyMetadataKeys(opt)
 	if err := validatePolicyOptions(flowType, opt); err != nil {

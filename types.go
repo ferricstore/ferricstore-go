@@ -295,7 +295,8 @@ type FlowStatePolicy struct {
 	// MaxRunning is how many Flows of this state may run at once, over all
 	// workers and machines; 0 keeps what the policy has. A claim that would go
 	// over it is refused with a [GovernanceError]. The workers of this package
-	// then take fewer, or wait.
+	// then take fewer, or wait. Needs FerricStore 0.12.27 or newer, or
+	// ferricstore2.
 	MaxRunning int64
 	// RetentionTTLMS is how long a Flow that ended in this state stays
 	// readable, in milliseconds; 0 keeps what the policy has.
@@ -549,7 +550,9 @@ type ClaimDueOptions struct {
 	// uses its own clock.
 	NowMS int64
 	// BlockMS makes the server wait this many milliseconds for work when
-	// nothing is due. nil answers at once, and 0 waits without an end.
+	// nothing is due. nil answers at once. With 0 it waits without an end: the
+	// client disables its default timeout so only ctx ends the wait, and uses a
+	// dedicated waiting lane on a native connection.
 	BlockMS *int64
 	// ReclaimExpired says whether to take Flows whose lease ran out, such as
 	// those of a crashed worker. nil means true.
