@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.21.1 - 2026-12-26
+
 - Fix `TransitionMany` without a `LeaseToken` over the native protocol (`0x0211`):
   omit `lease_token` from the native item map instead of sending a literal `"-"`.
 - Fix `SetPolicy` over HTTP and native: send `FLOW.POLICY.SET` as a structured
