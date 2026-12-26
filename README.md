@@ -24,7 +24,7 @@ docker compose up -d ferricstore  # from a checkout of this repository
 Or, without Docker, `ferricstore2`, which has Flows but no key-value side:
 
 ```bash
-VERSION=0.2.14 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
+VERSION=0.2.15 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
 curl -L https://github.com/ferricstore/ferricstore2/releases/download/v$VERSION/ferricstore2-v$VERSION-$PLATFORM.tar.gz | tar -xz
 ./ferricstore2-v$VERSION-$PLATFORM/ferricstore2 --data-dir ./flows
 ```
@@ -112,7 +112,7 @@ The SDK talks to two servers. **FerricStore** has Flows and key-value stores.
 worker shuts down, can push jobs, and can run as a child process of your program.
 Code that uses Flows runs on both.
 
-Go SDK 0.21.0 requires FerricStore 0.11.4 or newer, or any `ferricstore2`. Some
+Go SDK 0.21.1 requires FerricStore 0.11.4 or newer, or any `ferricstore2`. Some
 features need a newer one: see [Versions](docs/configuration.md#versions).
 
 ## Examples
