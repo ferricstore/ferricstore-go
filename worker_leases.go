@@ -15,6 +15,9 @@ const (
 	// refusalsOfLostLease is how often the server refuses a lease before the
 	// worker takes it for lost: asking again changes nothing.
 	refusalsOfLostLease = 2
+	// leaseStopWaitCap bounds how long stop waits for already-in-flight
+	// ExtendLease RPCs to finish without canceling them on the shared connection.
+	leaseStopWaitCap = 250 * time.Millisecond
 )
 
 // heldLease is what the server said about the lease of a held job.
@@ -46,7 +49,9 @@ func (opts WorkerOptions) renewedLeaseMS() int64 {
 
 // keepLeases extends the leases of the jobs that are not settled yet, each third
 // of their length, until stop is called. It costs nothing for a batch that is
-// done before the first is due.
+// done before the first is due. stop prevents any new renewal from starting and
+// waits briefly for already-in-flight renewals without canceling them on the
+// shared connection.
 func (b *heldBatch) keepLeases(ctx context.Context) (stop func()) {
 	if b.leaseMS <= 0 || b.extend == nil {
 		return func() {}
@@ -54,21 +59,63 @@ func (b *heldBatch) keepLeases(ctx context.Context) (stop func()) {
 	lease := time.Duration(min(b.leaseMS, int64(24*time.Hour/time.Millisecond))) * time.Millisecond
 	every := max(lease/leaseRenewals, time.Millisecond)
 	done := make(chan struct{})
+	callbackDone := make(chan struct{})
+	var (
+		mu       sync.Mutex
+		stopped  bool
+		stopOnce sync.Once
+	)
 	timer := time.AfterFunc(every, func() {
+		defer close(callbackDone)
+		mu.Lock()
+		if stopped {
+			mu.Unlock()
+			return
+		}
+		mu.Unlock()
 		ticker := time.NewTicker(every)
 		defer ticker.Stop()
 		for {
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			default:
+			}
 			b.extendLeases(ctx, lease, done)
 			select {
 			case <-done:
+				return
+			case <-ctx.Done():
+				return
+			default:
+			}
+			select {
+			case <-done:
+				return
+			case <-ctx.Done():
 				return
 			case <-ticker.C:
 			}
 		}
 	})
 	return func() {
-		timer.Stop()
-		close(done)
+		stopOnce.Do(func() {
+			mu.Lock()
+			stopped = true
+			fired := !timer.Stop()
+			close(done)
+			mu.Unlock()
+			if fired {
+				wait := time.NewTimer(min(lease, leaseStopWaitCap))
+				defer wait.Stop()
+				select {
+				case <-callbackDone:
+				case <-wait.C:
+				}
+			}
+		})
 	}
 }
 
@@ -76,8 +123,10 @@ func (b *heldBatch) keepLeases(ctx context.Context) (stop func()) {
 // again at the next turn: the server decides who holds the Flow when the work
 // is done.
 func (b *heldBatch) extendLeases(ctx context.Context, lease time.Duration, done <-chan struct{}) {
-	// Cancelling a request would end the connection for others too.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lease)
+	// Cancelling a data request mid-flight closes the shared native connection
+	// for other callers too, so detach the RPC context from stop/parent cancel
+	// and bound it solely by the lease duration.
+	callCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lease)
 	defer cancel()
 	slots := make(chan struct{}, leaseRenewalsAtOnce)
 	var asked sync.WaitGroup
@@ -86,7 +135,25 @@ func (b *heldBatch) extendLeases(ctx context.Context, lease time.Duration, done 
 		select {
 		case <-done:
 			return
+		case <-ctx.Done():
+			return
+		default:
+		}
+		select {
+		case <-done:
+			return
+		case <-ctx.Done():
+			return
 		case slots <- struct{}{}:
+		}
+		select {
+		case <-done:
+			<-slots
+			return
+		case <-ctx.Done():
+			<-slots
+			return
+		default:
 		}
 		claim, held := b.leased(index)
 		if !held {
@@ -99,7 +166,7 @@ func (b *heldBatch) extendLeases(ctx context.Context, lease time.Duration, done 
 				<-slots
 				asked.Done()
 			}()
-			b.extended(index, claim, b.extend(ctx, claim))
+			b.extended(index, claim, b.extend(callCtx, claim))
 		}()
 	}
 }

@@ -248,7 +248,7 @@ func blockingCommandBudget(args []any) nativeRequestBudget {
 		}
 	case "FLOW.CLAIM_DUE", "FLOW.SCHEDULE.FIRE_DUE":
 		for i := 0; i+1 < len(values); i++ {
-			if strings.EqualFold(asString(values[i]), "BLOCK") {
+			if strings.EqualFold(asString(values[i]), "BLOCK") || strings.EqualFold(asString(values[i]), "BLOCK_MS") {
 				value, unit = values[i+1], time.Millisecond
 				break
 			}
@@ -262,9 +262,6 @@ func blockingCommandBudget(args []any) nativeRequestBudget {
 		return nativeRequestBudget{}
 	}
 	if n == 0 {
-		if name == "FLOW.CLAIM_DUE" || name == "FLOW.SCHEDULE.FIRE_DUE" {
-			return nativeRequestBudget{}
-		}
 		return nativeRequestBudget{disableDefault: true}
 	}
 	seconds := n * float64(unit)

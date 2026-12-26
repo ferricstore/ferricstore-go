@@ -58,7 +58,7 @@ func (c *Client) ExtendLease(ctx context.Context, id, leaseToken string, fencing
 // use [Client.Advance].
 func (c *Client) Transition(ctx context.Context, opt TransitionOptions) (*FlowRecord, error) {
 	if err := validateTransitionOptions(opt); err != nil {
-		return nil, err
+		return nil, markLocalOutcomeError(err)
 	}
 	args := []any{"FLOW.TRANSITION", opt.ID, opt.FromState, opt.ToState}
 	appendOpt(&args, "LEASE_TOKEN", opt.LeaseToken)
@@ -143,7 +143,7 @@ func (c *Client) StepContinue(ctx context.Context, opt StepContinueOptions) (*Fl
 // ReturnRecord asks for it.
 func (c *Client) Complete(ctx context.Context, opt CompleteOptions) (*FlowRecord, error) {
 	if err := validateCompleteOptions(opt); err != nil {
-		return nil, err
+		return nil, markLocalOutcomeError(err)
 	}
 	args := []any{"FLOW.COMPLETE", opt.ID, opt.LeaseToken, "FENCING", opt.FencingToken}
 	appendTime(&args, "NOW", opt.NowMS)
@@ -187,7 +187,7 @@ func (c *Client) Complete(ctx context.Context, opt CompleteOptions) (*FlowRecord
 // cannot do it now, and [Client.Fail] when another try would not help.
 func (c *Client) Retry(ctx context.Context, opt RetryOptions) (*FlowRecord, error) {
 	if err := validateRetryOptions(opt); err != nil {
-		return nil, err
+		return nil, markLocalOutcomeError(err)
 	}
 	args := []any{"FLOW.RETRY", opt.ID, opt.LeaseToken, "FENCING", opt.FencingToken}
 	appendTime(&args, "NOW", opt.NowMS)
@@ -220,7 +220,7 @@ func (c *Client) Retry(ctx context.Context, opt RetryOptions) (*FlowRecord, erro
 //	})
 func (c *Client) Fail(ctx context.Context, opt FailOptions) (*FlowRecord, error) {
 	if err := validateFailOptions(opt); err != nil {
-		return nil, err
+		return nil, markLocalOutcomeError(err)
 	}
 	args := []any{"FLOW.FAIL", opt.ID, opt.LeaseToken, "FENCING", opt.FencingToken}
 	appendTime(&args, "NOW", opt.NowMS)

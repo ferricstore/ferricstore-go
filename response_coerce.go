@@ -68,6 +68,17 @@ func asInt64(value any) int64 {
 	}
 }
 
+func isOKScalar(value any) bool {
+	switch v := value.(type) {
+	case string:
+		return strings.EqualFold(v, "OK")
+	case []byte:
+		return strings.EqualFold(string(v), "OK")
+	default:
+		return false
+	}
+}
+
 func isOK(value any) bool {
 	switch v := value.(type) {
 	case string:

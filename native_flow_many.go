@@ -108,7 +108,9 @@ func parseFlowMutationManyItems(
 				return nil, fmt.Errorf("%s item fencing token: %w", name, err)
 			}
 			item["fencing_token"] = fencing
-			item["lease_token"] = values[field+1]
+			if lease := asString(values[field+1]); lease != "" && lease != noLeaseToken {
+				item["lease_token"] = values[field+1]
+			}
 		case nativeFlowManyCancel:
 			fencing, err := responseInt64(values[field], nil)
 			if err != nil {

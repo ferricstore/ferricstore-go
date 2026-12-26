@@ -106,7 +106,7 @@ func (r WaitForChildrenResult) validate() error {
 
 func (w *WorkflowWorker) applyWaitForChildren(ctx context.Context, job FlowRecord, value WaitForChildrenResult) error {
 	if err := value.validate(); err != nil {
-		return err
+		return markLocalOutcomeError(err)
 	}
 	_, err := w.workflow.client.SpawnChildren(ctx, SpawnChildrenOptions{
 		ID:             job.ID,

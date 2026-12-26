@@ -548,7 +548,11 @@ func (c *Client) encode(value any) (any, error) {
 	if executorSupportsDeferredCodec(c.exec, c.codec) {
 		return nativeDeferredCodecValue{codec: c.codec, value: value}, nil
 	}
-	return c.codec.Encode(value)
+	encoded, err := c.codec.Encode(value)
+	if err != nil {
+		return nil, markLocalEncodeError(err)
+	}
+	return encoded, nil
 }
 
 func (c *Client) encodeWithByteLimit(command, field string, value any, limit int) (any, error) {
@@ -563,7 +567,7 @@ func (c *Client) encodeWithByteLimit(command, field string, value any, limit int
 		return deferred, nil
 	}
 	if err := validateEncodedByteLimit(command, field, encoded, limit); err != nil {
-		return nil, err
+		return nil, markLocalEncodeError(err)
 	}
 	return encoded, nil
 }

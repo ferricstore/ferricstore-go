@@ -139,26 +139,36 @@ func TestWaitingLanesStayWithinWhatTheServerAllows(t *testing.T) {
 	exec.limitWaitingLanesLocked(4)
 	exec.mu.Unlock()
 	waits := nativeRequestBudget{extension: time.Second}
-	first, giveBackFirst := exec.waitingLane(7, waits)
-	second, _ := exec.waitingLane(7, waits)
+	first, giveBackFirst := exec.waitingLane(nativeAutoLaneID, waits)
+	second, _ := exec.waitingLane(nativeAutoLaneID, waits)
 	if first != nativeFirstWaitingLane || second != nativeFirstWaitingLane+1 {
 		t.Fatalf("waiting lanes = %d, %d", first, second)
 	}
-	if lane, giveBack := exec.waitingLane(7, waits); lane != 7 || giveBack != nil {
+	if lane, giveBack := exec.waitingLane(nativeAutoLaneID, waits); lane != nativeAutoLaneID || giveBack != nil {
 		t.Fatalf("a third waiting command got lane %d", lane)
 	}
 	giveBackFirst()
-	if lane, _ := exec.waitingLane(7, waits); lane != first {
+	if lane, _ := exec.waitingLane(nativeAutoLaneID, waits); lane != first {
 		t.Fatalf("a lane that was given back is not used again: %d", lane)
 	}
-	if lane, giveBack := exec.waitingLane(7, nativeRequestBudget{}); lane != 7 || giveBack != nil {
+	if lane, giveBack := exec.waitingLane(nativeAutoLaneID, nativeRequestBudget{}); lane != nativeAutoLaneID || giveBack != nil {
 		t.Fatalf("a command that does not wait got lane %d", lane)
+	}
+	if lane, giveBack := exec.waitingLane(7, waits); lane != 7 || giveBack != nil {
+		t.Fatalf("an explicit caller lane was overridden to %d", lane)
 	}
 }
 
-func TestAFireDueWithBlockZeroDoesNotWait(t *testing.T) {
-	if budget := blockingCommandBudget([]any{"FLOW.SCHEDULE.FIRE_DUE", "BLOCK", int64(0)}); budget.waits() {
-		t.Fatalf("budget = %#v", budget)
+func TestBlockZeroOnFlowCommandsWaitsIndefinitely(t *testing.T) {
+	for _, args := range [][]any{
+		{"FLOW.CLAIM_DUE", "job", "BLOCK", int64(0)},
+		{"FLOW.CLAIM_DUE", "job", "BLOCK_MS", int64(0)},
+		{"FLOW.SCHEDULE.FIRE_DUE", "BLOCK", int64(0)},
+		{"FLOW.SCHEDULE.FIRE_DUE", "BLOCK_MS", int64(0)},
+	} {
+		if budget := blockingCommandBudget(args); !budget.disableDefault || !budget.waits() {
+			t.Fatalf("%v budget = %#v, want disableDefault=true", args, budget)
+		}
 	}
 	if budget := blockingCommandBudget([]any{"FETCH_OR_COMPUTE", "report", int64(60_000)}); budget.extension != time.Minute {
 		t.Fatalf("FETCH_OR_COMPUTE budget = %#v", budget)

@@ -406,7 +406,7 @@ func TestNativeRotatesAcrossAdvertisedDataLanes(t *testing.T) {
 			errCh <- err
 			return
 		}
-		if err := writeNativeTestResponse(writer, startup, nativeStatusOK, map[string]any{"multiplexing": map[string]any{"max_lanes_per_connection": int64(2)}}); err != nil {
+		if err := writeNativeTestResponse(writer, startup, nativeStatusOK, map[string]any{"multiplexing": map[string]any{"max_lanes_per_connection": int64(4)}}); err != nil {
 			errCh <- err
 			return
 		}

@@ -15,9 +15,10 @@ const (
 type nativeWaitingLanes struct {
 	// allowed is the most lanes to use, once the server has said how many it
 	// takes; before that it is nativeMaxWaitingLanes.
-	allowed *uint32
-	used    uint32
-	free    []uint32
+	allowed    *uint32
+	used       uint32
+	free       []uint32
+	generation uint64
 }
 
 // waits reports whether a command with this budget can wait at the server.
@@ -25,11 +26,12 @@ func (b nativeRequestBudget) waits() bool {
 	return b.disableDefault || b.extension > 0
 }
 
-// waitingLane takes a lane for a request that may wait at the server, and
-// returns laneID for one that does not, or when all are taken. giveBack must be
-// called when the answer is there; it is nil when there is nothing to give back.
+// waitingLane takes a lane for an auto-routed request that may wait at the
+// server, and returns laneID for one that does not, has an explicit lane, or
+// when all waiting lanes are taken. giveBack must be called when the answer is
+// there; it is nil when there is nothing to give back.
 func (e *NativeExecutor) waitingLane(laneID uint32, budget nativeRequestBudget) (lane uint32, giveBack func()) {
-	if !budget.waits() {
+	if laneID != nativeAutoLaneID || !budget.waits() {
 		return laneID, nil
 	}
 	e.mu.Lock()
@@ -48,19 +50,36 @@ func (e *NativeExecutor) waitingLane(laneID uint32, budget nativeRequestBudget) 
 	} else {
 		return laneID, nil
 	}
+	gen := lanes.generation
+	returned := false
 	return lane, func() {
 		e.mu.Lock()
-		lanes.free = append(lanes.free, lane)
+		if !returned && lanes.generation == gen {
+			returned = true
+			lanes.free = append(lanes.free, lane)
+		}
 		e.mu.Unlock()
 	}
 }
 
-// limitWaitingLanesLocked keeps within the lanes the server allows a connection;
-// 0 means that it did not say. Caller must hold e.mu.
-func (e *NativeExecutor) limitWaitingLanesLocked(serverLanes uint32) {
+// resetWaitingLanesLocked discards lanes from a closed or replaced connection
+// so stale giveBack callbacks cannot leak across reconnects. Caller must hold e.mu.
+func (e *NativeExecutor) resetWaitingLanesLocked() {
 	e.waitingLanes.allowed = nil
-	if serverLanes > 0 {
-		allowed := min(nativeMaxWaitingLanes, serverLanes/2)
-		e.waitingLanes.allowed = &allowed
+	e.waitingLanes.used = 0
+	e.waitingLanes.free = nil
+	e.waitingLanes.generation++
+}
+
+// limitWaitingLanesLocked resets the pool and keeps within the lanes the server
+// allows a connection; 0 means that it did not say. Returns the number of
+// waiting lanes reserved out of serverLanes. Caller must hold e.mu.
+func (e *NativeExecutor) limitWaitingLanesLocked(serverLanes uint32) uint32 {
+	e.resetWaitingLanesLocked()
+	if serverLanes == 0 {
+		return 0
 	}
+	allowed := min(nativeMaxWaitingLanes, serverLanes/2)
+	e.waitingLanes.allowed = &allowed
+	return allowed
 }

@@ -84,7 +84,16 @@ func (e *NativeExecutor) applyHelloContractLocked(contract nativeHelloContract) 
 	if configuredLanes == 0 {
 		configuredLanes = nativeDefaultProtocolLanes
 	}
-	e.limitWaitingLanesLocked(contract.advertisedLanes)
+	reservedWaiting := e.limitWaitingLanesLocked(contract.advertisedLanes)
+	if contract.advertisedLanes > 0 {
+		dataBudget := uint32(1)
+		if contract.advertisedLanes > reservedWaiting {
+			dataBudget = contract.advertisedLanes - reservedWaiting
+		}
+		if contract.maxDataLanes == 0 || contract.maxDataLanes > dataBudget {
+			contract.maxDataLanes = dataBudget
+		}
+	}
 	if contract.maxDataLanes == 0 || contract.maxDataLanes > configuredLanes {
 		contract.maxDataLanes = configuredLanes
 	}

@@ -3,21 +3,36 @@ package ferricstore
 import (
 	"bytes"
 	"encoding/binary"
+	"strings"
 	"testing"
 )
 
-// FerricStore 0.12.26 repeats keys in the refusals of governance rules.
-func TestDecodeNativeMapKeepsTheFirstOfEqualKeys(t *testing.T) {
+func TestDecodeNativeMapRejectsDuplicateKeys(t *testing.T) {
 	raw := []byte{6}
 	raw = appendUint32(raw, 2)
 	raw = appendNativeMapEntryForTest(raw, "key", 1)
 	raw = appendNativeMapEntryForTest(raw, "key", 2)
 
-	value, rest, err := decodeNativeValue(raw)
-	if err != nil || len(rest) != 0 {
-		t.Fatalf("a map with equal keys: %v, %d bytes left", err, len(rest))
+	_, _, err := decodeNativeValue(raw)
+	if err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("duplicate native map key error = %v; want explicit rejection", err)
 	}
-	if got := asInt64(nativeErrorField(value, "key")); got != 1 {
+}
+
+// FerricStore 0.12.26 repeats keys in the refusals of governance rules.
+func TestDecodeNativeErrorFrameKeepsTheFirstOfEqualKeys(t *testing.T) {
+	raw := []byte{6}
+	raw = appendUint32(raw, 2)
+	raw = appendNativeMapEntryForTest(raw, "key", 1)
+	raw = appendNativeMapEntryForTest(raw, "key", 2)
+
+	frame := nativeFrame{laneID: 1, opcode: nativeOpGet, requestID: 1}
+	errBody := append([]byte{0, byte(nativeStatusError)}, raw...)
+	resp, err := decodeNativeResponseFrame(frame, errBody, 0)
+	if err != nil {
+		t.Fatalf("an error frame map with equal keys failed: %v", err)
+	}
+	if got := asInt64(nativeErrorField(resp.value, "key")); got != 1 {
 		t.Fatalf("kept %d of two equal keys, want the first", got)
 	}
 }

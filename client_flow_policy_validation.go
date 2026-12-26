@@ -88,11 +88,6 @@ func validatePolicyOptions(flowType string, opt PolicyOptions) error {
 		if policy.MaxRunning < 0 {
 			return fmt.Errorf("flow state %q: flow policy max running must be positive", state)
 		}
-		// The command has a text form and a map form, and no form takes both.
-		if policy.MaxRunning > 0 && (opt.RetentionTTLMS > 0 || opt.HistoryMaxEvents > 0) {
-			return errors.New("MaxRunning of a state and RetentionTTLMS or HistoryMaxEvents of the type " +
-				"need two calls: no server takes them together")
-		}
 	}
 	return nil
 }

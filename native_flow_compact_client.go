@@ -237,10 +237,10 @@ func claimDueCompactEligible(opt ClaimDueOptions) bool {
 }
 
 func nativeBlockingMillisecondsBudget(blockMS int64) nativeRequestBudget {
-	if blockMS <= 0 {
+	if blockMS < 0 {
 		return nativeRequestBudget{}
 	}
-	if blockMS > int64(time.Duration(1<<63-1)/time.Millisecond) {
+	if blockMS == 0 || blockMS > int64(time.Duration(1<<63-1)/time.Millisecond) {
 		return nativeRequestBudget{disableDefault: true}
 	}
 	return nativeRequestBudget{extension: time.Duration(blockMS) * time.Millisecond}

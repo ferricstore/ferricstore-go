@@ -341,6 +341,7 @@ func (c *Client) StartAndClaim(ctx context.Context, opt StartAndClaimOptions) (*
 	// The caller sent the payload: a record that left it out gets it back.
 	if record != nil && record.PayloadOmitted && record.Payload == nil && opt.Payload != nil {
 		record.Payload = opt.Payload
+		record.PayloadOmitted = false
 	}
 	return record, err
 }

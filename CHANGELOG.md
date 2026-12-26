@@ -2,6 +2,44 @@
 
 ## Unreleased
 
+- Fix `TransitionMany` without a `LeaseToken` over the native protocol (`0x0211`):
+  omit `lease_token` from the native item map instead of sending a literal `"-"`.
+- Fix `SetPolicy` over HTTP and native: send `FLOW.POLICY.SET` as a structured
+  command (`0x021E`) over HTTP so `FlowStatePolicy.MaxRunning` works over HTTP,
+  preserve `COMMAND_EXEC` when type-level `RetentionTTLMS` / `HistoryMaxEvents`
+  is sent alone (maintaining compatibility with FerricStore `0.11.4`–`0.12.26`),
+  and encode type-level retention inside the `0x021E` `retention` map when
+  combined with `MaxRunning` or `MaxReleases` (FerricStore `0.12.27+` /
+  `ferricstore2`).
+- Fix `NativeExecutor` waiting-lane management: stop double-allocating mismatched
+  lanes on blocking `Pipeline` calls, preserve caller-pinned lanes, reset
+  waiting-lane state cleanly across reconnects (ignoring stale releases from prior
+  connections), and reserve waiting lanes within `max_lanes_per_connection` while
+  keeping at least one data lane.
+- Fix `FLOW.CLAIM_DUE` and `FLOW.SCHEDULE.FIRE_DUE` with `BLOCK 0` / `BLOCK_MS 0`
+  (including compact `ClaimDue` / `CompleteAndClaim`) so indefinite waits disable
+  the default timeout and use a waiting lane.
+- Fix worker lease renewal goroutine leaks without disrupting shared connections:
+  stop scheduling new renewal ticks or calls before `RunOnce` / `Drain` returns,
+  check cancellation before acquiring renewal concurrency slots, and wait up to a
+  short cap for already-in-flight `ExtendLease` RPCs without canceling them on
+  the shared TCP connection. Also prevent a drain timeout race where a fast
+  handler could settle a timed-out job as retried instead of released.
+- Fix `WorkflowWorker` outcome error classification so pre-send auth, backpressure,
+  and closed-client errors are not misclassified as unstorable outcomes that fail
+  healthy Flows, while genuine codec, payload-size, and invalid handler outcome
+  errors (such as FIFO priority violations or invalid transition options) fail
+  only that Flow and let the worker continue.
+- Harden batch, native-decoder, governance, and hydration edge cases: validate
+  non-error items in partial-refusal batch replies (`recordsOrNil`), restrict
+  first-wins duplicate native map keys to non-OK error frames while rejecting
+  duplicate keys on `STATUS_OK` maps, add `GovernanceConflict`
+  (`GOVERNANCE_CONFLICT`), recognize `"Governance limit exceeded"` and `"ERR "`
+  prefixed limit-exhaustion messages, fall back to `HTTPError.Code` in
+  `HTTPError.As`, clear `FlowRecord.PayloadOmitted` once hydrated, recompute
+  `FlowRecord.FailureReason` when `GetWithPayload` hydrates omitted errors, and
+  never store `{"value_omitted": true, ...}` omission maps as hydrated values.
+
 ## 0.21.0 - 2026-12-26
 
 - Fix a workflow worker that ran the handler of the wrong state after a crash. A
@@ -57,9 +95,9 @@
   guides in `docs/`. Tests refuse an exported item without a comment, a link that
   leads nowhere, and an example that does not compile; the integration tests run
   the examples against a server.
-- `CompleteAndClaim` at a full running limit returns a `GovernanceError` with the
-  reason `GovernanceLimitExhausted` for the claim, so workers wait for room instead
-  of taking it for an unknown error.
+- `CompleteAndClaim` at a full running limit returns a claim error matching
+  `*GovernanceError` with the reason `GovernanceLimitExhausted`, so callers using
+  `CompleteAndClaim` can wait for room instead of treating it as an unknown error.
 
 ## 0.20.0 - 2026-12-24
 

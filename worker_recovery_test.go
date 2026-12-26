@@ -127,12 +127,10 @@ func TestWorkersExtendTheirLeasesWhileHandlersWork(t *testing.T) {
 	if extended["a"] < 2 || extended["b"] < 4 {
 		t.Fatalf("extensions = %v", extended)
 	}
-	// One that was on its way when the work ended may still arrive: the server
-	// refuses it. After that there are no more, where one was due each 20 ms.
-	time.Sleep(20 * time.Millisecond)
+	// No extensions remain in flight once RunOnce has returned.
 	settled := len(server.sent("FLOW.EXTEND_LEASE"))
-	if late := settled - extended["a"] - extended["b"]; late > 1 {
-		t.Fatalf("%d extensions were on their way when the work was done", late)
+	if settled != extended["a"]+extended["b"] {
+		t.Fatalf("%d extensions arrived after RunOnce returned", settled-extended["a"]-extended["b"])
 	}
 	time.Sleep(100 * time.Millisecond)
 	if after := len(server.sent("FLOW.EXTEND_LEASE")); after != settled {

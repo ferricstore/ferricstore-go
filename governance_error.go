@@ -29,12 +29,16 @@ const (
 	// GovernanceUnavailable means that the server could not look at the rules
 	// now.
 	GovernanceUnavailable GovernanceReason = "governance_unavailable"
+	// GovernanceConflict means a governance record already moved to a
+	// conflicting state, such as an approval decided earlier.
+	GovernanceConflict GovernanceReason = "governance_conflict"
 )
 
 var governanceReasons = map[string]GovernanceReason{
 	"GOVERNANCE_APPROVAL_REQUIRED": GovernanceApprovalRequired,
 	"GOVERNANCE_BUDGET_EXHAUSTED":  GovernanceBudgetExhausted,
 	"GOVERNANCE_CIRCUIT_OPEN":      GovernanceCircuitOpen,
+	"GOVERNANCE_CONFLICT":          GovernanceConflict,
 	"GOVERNANCE_EFFECT_DENIED":     GovernanceEffectDenied,
 	"GOVERNANCE_LIMIT_EXCEEDED":    GovernanceLimitExhausted,
 	"GOVERNANCE_UNAVAILABLE":       GovernanceUnavailable,
@@ -91,7 +95,7 @@ func (e *GovernanceError) Error() string {
 //		slog.Info("not now", "reason", refused.Reason)
 //	}
 func (e NativeError) As(target any) bool {
-	return governanceErrorAs(target, e.Value, nativeErrorMessage(e.Value))
+	return governanceErrorAs(target, e.Value, e.Kind, nativeErrorMessage(e.Value))
 }
 
 // As lets [errors.As] find a [GovernanceError] in this error, when a budget, a
@@ -103,7 +107,7 @@ func (e NativeError) As(target any) bool {
 //		time.Sleep(refused.RetryAfter)
 //	}
 func (e *HTTPError) As(target any) bool {
-	if e == nil || !governanceErrorAs(target, e.Details, e.Message) {
+	if e == nil || !governanceErrorAs(target, e.Details, e.Code, e.Message) {
 		return false
 	}
 	if refused := target.(**GovernanceError); (*refused).RetryAfter == 0 {
@@ -112,13 +116,17 @@ func (e *HTTPError) As(target any) bool {
 	return true
 }
 
-func governanceErrorAs(target, details any, message string) bool {
+func governanceErrorAs(target, details any, fallbackCode, message string) bool {
 	refused, ok := target.(**GovernanceError)
 	if !ok {
 		return false
 	}
-	reason, known := governanceReasons[asString(nativeErrorField(details, "code"))]
-	if !known && strings.HasPrefix(message, limitExhaustedMessage) {
+	code := asString(nativeErrorField(details, "code"))
+	if code == "" {
+		code = fallbackCode
+	}
+	reason, known := governanceReasons[strings.ToUpper(code)]
+	if !known && isLimitExhaustedMessage(message) {
 		reason, known = GovernanceLimitExhausted, true
 	}
 	if !known {
@@ -130,6 +138,12 @@ func governanceErrorAs(target, details any, message string) bool {
 		RetryAfter: governanceRetryAfter(nativeErrorField(details, "retry_after_ms")),
 	}
 	return true
+}
+
+func isLimitExhaustedMessage(message string) bool {
+	trimmed := strings.TrimPrefix(strings.TrimSpace(message), "ERR ")
+	return strings.HasPrefix(trimmed, limitExhaustedMessage) ||
+		strings.HasPrefix(trimmed, "Governance limit exceeded")
 }
 
 func governanceRetryAfter(value any) time.Duration {
