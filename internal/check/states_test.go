@@ -123,12 +123,36 @@ func TestTheOtherWaysIntoAState(t *testing.T) {
 		"create": `client.Create(ctx, ferricstore.CreateOptions{Type: "agent", State: "help"})`,
 		"move":   `client.Transition(ctx, ferricstore.TransitionOptions{FromState: "think", ToState: "help"})`,
 		"child":  `_ = ferricstore.ChildSpec{Type: "agent", State: "help"}`,
+		"clock":  `client.ScheduleCreate(ctx, "s", ferricstore.ScheduleOptions{Target: map[string]any{"type": "agent", "state": "help"}})`,
 		"later":  "var options ferricstore.CreateOptions\noptions.Type = \"agent\"\noptions.State = \"help\"\nclient.Create(ctx, options)",
 	} {
 		t.Run(name, func(t *testing.T) {
 			checkCode(t, "import \"os\"\nvar _ = os.Args\n"+single(done, state("help", done), "ctx := context.Background()\n_ = ctx", more)).finds()
 		})
 	}
+}
+
+func TestAScheduleStartsFlows(t *testing.T) {
+	for target, codes := range map[string][]string{
+		// Without a state it starts in "queued", whatever the workflow says.
+		`map[string]any{"type": "agent"}`:                   nil,
+		`map[string]any{"type": "agent", os.Args[0]: "x"}`:  nil,
+		`map[string]any{"type": "other"}`:                   {"FLOW004 warning queued"},
+		`map[string]any{"type": "agent", "state": "think"}`: {"FLOW004 warning queued"},
+	} {
+		t.Run(target, func(t *testing.T) {
+			checkCode(t, "import \"os\"\nvar _ = os.Args\n"+single(done, state("queued", done),
+				"ctx := context.Background()\n_ = ctx",
+				`client.ScheduleCreate(ctx, "s", ferricstore.ScheduleOptions{Target: `+target+`})`)).finds(codes...)
+		})
+	}
+}
+
+func TestAScheduleThatIsFilledLaterMayStartAnywhere(t *testing.T) {
+	checkCode(t, single(done, state("help", done), "ctx := context.Background()\n_ = ctx", `
+		target := map[string]any{"type": "agent"}
+		target["state"] = "help"
+		client.ScheduleCreate(ctx, "s", ferricstore.ScheduleOptions{Target: target})`)).finds()
 }
 
 func TestUsedUpRetriesLeadToAState(t *testing.T) {

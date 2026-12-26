@@ -377,6 +377,8 @@ func (f *finder) other(call *ast.CallExpr) {
 		f.signal(call, argumentAt(1))
 	case "Client.Create", "Client.Enqueue", "Client.CreateMany", "Client.EnqueueMany":
 		f.start(argumentAt(1), "State", nil)
+	case "Client.ScheduleCreate":
+		f.schedule(call, f.setting(argumentAt(2), "Target"))
 	case "Client.StartAndClaim":
 		f.start(argumentAt(1), "InitialState", nil)
 	case "Workflow.Start":
@@ -470,6 +472,24 @@ func (f *finder) start(options value, stateField string, flow *workflow) {
 		}
 	}
 	f.flows.starts = append(f.flows.starts, found)
+}
+
+// schedule reads the Flow that a schedule makes each time. It knows no workflow,
+// so without a state the Flow starts in "queued".
+func (f *finder) schedule(call *ast.CallExpr, target setting) {
+	if target.open {
+		f.mention(&f.flows.entered, call, "", nil)
+	}
+	for _, table := range target.values {
+		flowType, state := f.text(f.entry(table, "type")), f.entry(table, "state")
+		states := &names{[]string{firstState}, true}
+		if !state.empty() {
+			states = f.textsOf(state)
+		}
+		f.mention(&f.flows.entered, call, flowType, states)
+		partition := !f.entry(table, "partition_key").empty()
+		f.flows.starts = append(f.flows.starts, start{flowType: flowType, namesAState: true, namesAPartition: partition})
+	}
 }
 
 func (f *finder) claim(call *ast.CallExpr, options value) {

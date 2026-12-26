@@ -522,6 +522,32 @@ func (p *program) setting(options value, name string) setting {
 	return answer
 }
 
+// entry reads one entry of a map that is written out. One that has a name may be
+// filled later.
+func (p *program) entry(table value, name string) setting {
+	found := p.values(table)
+	answer := setting{open: found.open || p.variable(table.expr) != nil}
+	for _, each := range found.values {
+		literal, ok := each.expr.(*ast.CompositeLit)
+		if !ok {
+			answer.open = true
+			continue
+		}
+		for _, element := range literal.Elts {
+			pair, ok := element.(*ast.KeyValueExpr)
+			if !ok {
+				continue
+			}
+			key, isConstant := p.constant(pair.Key)
+			if key == name {
+				answer.values = append(answer.values, value{pair.Value, each.scope})
+			}
+			answer.open = answer.open || !isConstant
+		}
+	}
+	return answer
+}
+
 // isDeclaredOnly is true for "var options CreateOptions", which begins empty.
 func (p *program) isDeclaredOnly(node ast.Expr) bool {
 	object := p.variable(node)
