@@ -127,7 +127,11 @@ func encodeHTTPCommandWithState(args []any, state *httpEncodeState) (any, error)
 		if err != nil {
 			return nil, fmt.Errorf("%s HTTP payload: %w", name, err)
 		}
-		return map[string]any{"command": name, "opcode": command.opcode, "payload": payload}, nil
+		wireCommand := name
+		if command.opcode == nativeOpCommandExec {
+			wireCommand = "COMMAND_EXEC"
+		}
+		return map[string]any{"command": wireCommand, "opcode": command.opcode, "payload": payload}, nil
 	}
 	encoded := make([]any, len(args))
 	encoded[0] = name

@@ -84,7 +84,7 @@ func (w *WorkflowWorker) settle(ctx context.Context, handled handledJob, errorPo
 		return false
 	}
 	err := w.applyHandled(ctx, handled, errorPolicy)
-	if handled.err == nil && isLocalEncodeFailure(err) && handled.context.uncertainty() == nil {
+	if handled.err == nil && isUnstorableOutcomeFailure(err) && handled.context.uncertainty() == nil {
 		if errorPolicy == ErrorPolicyReturn {
 			settled.handlerFailed(err)
 			return false
@@ -139,16 +139,16 @@ func (w *WorkflowWorker) applyHandled(ctx context.Context, handled handledJob, e
 	}
 	outcome, err = workflowOutcomeValue(outcome)
 	if err != nil {
-		return err
+		return markLocalOutcomeError(err)
 	}
 	switch value := outcome.(type) {
 	case TransitionResult:
 		if isFIFOStatePolicy(w.workflow.statePolicies[value.ToState]) {
 			if job.PartitionKey == "" {
-				return errors.New("partition key is required for fifo state")
+				return markLocalOutcomeError(errors.New("partition key is required for fifo state"))
 			}
 			if value.Priority != nil {
-				return errors.New("priority is not supported for fifo state")
+				return markLocalOutcomeError(errors.New("priority is not supported for fifo state"))
 			}
 		}
 		_, err = w.workflow.client.Transition(ctx, TransitionOptions{
@@ -204,22 +204,23 @@ func (w *WorkflowWorker) applyHandled(ctx context.Context, handled handledJob, e
 	case WaitForChildrenResult:
 		err = w.applyWaitForChildren(ctx, job, value)
 	case AppliedOutcome:
-		if err = value.validate(job); err == nil {
-			// STEP_CONTINUE renews the claim so a handler can chain more durable
-			// operations. Returning AppliedOutcome means the handler is finished;
-			// release that refreshed claim into its logical run state so it does
-			// not retain worker capacity until lease expiry.
-			_, err = w.workflow.client.Transition(ctx, TransitionOptions{
-				ID:           value.claim.ID,
-				FromState:    value.claim.State,
-				ToState:      value.claim.RunState,
-				LeaseToken:   value.claim.LeaseToken,
-				FencingToken: value.claim.FencingToken,
-				PartitionKey: value.claim.PartitionKey,
-			})
+		if err = value.validate(job); err != nil {
+			return markLocalOutcomeError(err)
 		}
+		// STEP_CONTINUE renews the claim so a handler can chain more durable
+		// operations. Returning AppliedOutcome means the handler is finished;
+		// release that refreshed claim into its logical run state so it does
+		// not retain worker capacity until lease expiry.
+		_, err = w.workflow.client.Transition(ctx, TransitionOptions{
+			ID:           value.claim.ID,
+			FromState:    value.claim.State,
+			ToState:      value.claim.RunState,
+			LeaseToken:   value.claim.LeaseToken,
+			FencingToken: value.claim.FencingToken,
+			PartitionKey: value.claim.PartitionKey,
+		})
 	default:
-		err = errors.New("workflow handler returned nil or unknown outcome")
+		err = markLocalOutcomeError(errors.New("workflow handler returned nil or unknown outcome"))
 	}
 	return err
 }

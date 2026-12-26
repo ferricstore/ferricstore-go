@@ -26,7 +26,7 @@ import (
 func (c *Client) SpawnChildren(ctx context.Context, opt SpawnChildrenOptions) (any, error) {
 	opt = normalizeSpawnChildrenOptions(opt)
 	if err := validateSpawnChildrenOptions(opt); err != nil {
-		return nil, err
+		return nil, markLocalOutcomeError(err)
 	}
 	args := []any{"FLOW.SPAWN_CHILDREN", opt.ID, "GROUP", opt.GroupID, "WAIT", opt.Wait}
 	appendTime(&args, "NOW", opt.NowMS)
@@ -40,7 +40,7 @@ func (c *Client) SpawnChildren(ctx context.Context, opt SpawnChildrenOptions) (a
 	appendOpt(&args, "ON_CHILD_FAILED", opt.OnChildFailed)
 	appendOpt(&args, "ON_PARENT_CLOSED", opt.OnParentClosed)
 	if err := appendFlowMaxActiveMS(&args, opt.MaxActiveMS); err != nil {
-		return nil, err
+		return nil, markLocalOutcomeError(err)
 	}
 	mixed := anyChildPartition(opt.Children)
 	mappedChildren := anyChildMaxActive(opt.Children) ||

@@ -401,36 +401,44 @@ func TestAuditBlockZeroOnClaimDueAndScheduleFireDueWaitsIndefinitely(t *testing.
 	}
 }
 
-type blockingExtendExecutor struct {
+type delayedExtendExecutor struct {
 	flowServer
+	delay       time.Duration
 	started     chan struct{}
 	onceStarted sync.Once
 	inFlight    atomic.Int32
 	canceled    atomic.Bool
 }
 
-func (e *blockingExtendExecutor) Do(ctx context.Context, args ...any) (any, error) {
+func (e *delayedExtendExecutor) Do(ctx context.Context, args ...any) (any, error) {
 	if commandName(args) == "FLOW.EXTEND_LEASE" {
 		e.inFlight.Add(1)
 		defer e.inFlight.Add(-1)
 		e.onceStarted.Do(func() { close(e.started) })
-		<-ctx.Done()
-		e.canceled.Store(true)
-		return nil, ctx.Err()
+		timer := time.NewTimer(e.delay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			e.canceled.Store(true)
+			return nil, ctx.Err()
+		case <-timer.C:
+			return []byte("OK"), nil
+		}
 	}
 	return e.flowServer.Do(ctx, args...)
 }
 
-func TestAuditLeaseRenewalCancelsAndWaitsBeforeRunOnceAndDrainReturn(t *testing.T) {
-	t.Run("RunOnce", func(t *testing.T) {
-		exec := &blockingExtendExecutor{
+func TestAuditLeaseRenewalWaitsWithoutCancelingInFlightRPCs(t *testing.T) {
+	t.Run("RunOnce waits cleanly without canceling ExtendLease", func(t *testing.T) {
+		exec := &delayedExtendExecutor{
 			flowServer: flowServer{waiting: []string{"a"}},
+			delay:      15 * time.Millisecond,
 			started:    make(chan struct{}),
 		}
 		worker := NewQueueClient(NewClientWithExecutor(exec)).Queue("email").Worker("w", func(_ context.Context, _ FlowRecord) error {
 			<-exec.started
 			return nil
-		}, WorkerOptions{LeaseMS: 15})
+		}, WorkerOptions{LeaseMS: 60})
 		result, err := worker.RunOnce(context.Background())
 		if err != nil || result.Completed != 1 {
 			t.Fatalf("result = %+v, %v", result, err)
@@ -438,20 +446,21 @@ func TestAuditLeaseRenewalCancelsAndWaitsBeforeRunOnceAndDrainReturn(t *testing.
 		if got := exec.inFlight.Load(); got != 0 {
 			t.Fatalf("in-flight ExtendLease after RunOnce = %d, want 0", got)
 		}
-		if !exec.canceled.Load() {
-			t.Fatal("in-flight ExtendLease context was not canceled on stop")
+		if exec.canceled.Load() {
+			t.Fatal("stop() canceled in-flight ExtendLease context; must not tear down shared connection")
 		}
 	})
 
-	t.Run("Drain", func(t *testing.T) {
-		exec := &blockingExtendExecutor{
+	t.Run("Drain waits cleanly without canceling ExtendLease", func(t *testing.T) {
+		exec := &delayedExtendExecutor{
 			flowServer: flowServer{waiting: []string{"a"}},
+			delay:      15 * time.Millisecond,
 			started:    make(chan struct{}),
 		}
 		worker := NewQueueClient(NewClientWithExecutor(exec)).Queue("email").Worker("w", func(ctx context.Context, _ FlowRecord) error {
 			<-ctx.Done()
 			return ctx.Err()
-		}, WorkerOptions{LeaseMS: 15})
+		}, WorkerOptions{LeaseMS: 60})
 		handle := worker.Start(context.Background(), time.Millisecond)
 		<-exec.started
 		if _, err := handle.Drain(DrainOptions{Timeout: 5 * time.Millisecond}); err != nil {
@@ -460,8 +469,8 @@ func TestAuditLeaseRenewalCancelsAndWaitsBeforeRunOnceAndDrainReturn(t *testing.
 		if got := exec.inFlight.Load(); got != 0 {
 			t.Fatalf("in-flight ExtendLease after Drain = %d, want 0", got)
 		}
-		if !exec.canceled.Load() {
-			t.Fatal("in-flight ExtendLease context was not canceled on Drain")
+		if exec.canceled.Load() {
+			t.Fatal("Drain canceled in-flight ExtendLease context; must not tear down shared connection")
 		}
 	})
 
@@ -523,18 +532,29 @@ func TestAuditWorkflowSettleDoesNotFailFlowOnPreSendAuthBackpressureClosedOrBugs
 		})
 	}
 
-	t.Run("nil outcome does not silently fail Flow", func(t *testing.T) {
-		server := &flowServer{waiting: []string{"a"}}
+	t.Run("invalid outcomes fail only that Flow and keep worker running", func(t *testing.T) {
+		server := &flowServer{waiting: []string{"bad-nil", "bad-state", "good"}}
 		wf := NewWorkflowClient(NewClientWithExecutor(server)).Workflow("email", "queued")
-		wf.State("queued", func(context.Context, WorkflowContext) (Outcome, error) {
-			return nil, nil
+		wf.State("queued", func(_ context.Context, w WorkflowContext) (Outcome, error) {
+			switch w.ID() {
+			case "bad-nil":
+				return nil, nil
+			case "bad-state":
+				return TransitionResult{ToState: "running"}, nil
+			default:
+				return CompleteWith("ok"), nil
+			}
 		})
-		_, err := wf.Worker("w", nil, WorkerOptions{}).RunOnce(context.Background())
-		if err == nil || !strings.Contains(err.Error(), "nil or unknown outcome") {
-			t.Fatalf("RunOnce err = %v, want nil/unknown outcome error", err)
+		result, err := wf.Worker("w", nil, WorkerOptions{}).RunOnce(context.Background())
+		if err != nil || result.Applied != 3 {
+			t.Fatalf("result = %+v, err = %v; want err=nil, Applied=3", result, err)
 		}
-		if failed := server.sent("FLOW.FAIL"); len(failed) != 0 {
-			t.Fatalf("nil outcome sent FLOW.FAIL: %v", failed)
+		failed := server.sent("FLOW.FAIL")
+		if len(failed) != 2 {
+			t.Fatalf("FLOW.FAIL calls = %v, want 2", failed)
+		}
+		if completed := server.sent("FLOW.COMPLETE"); len(completed) != 1 || completed[0][1] != "good" {
+			t.Fatalf("FLOW.COMPLETE calls = %v, want [good]", completed)
 		}
 	})
 

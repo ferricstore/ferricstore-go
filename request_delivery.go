@@ -78,3 +78,26 @@ func markLocalEncodeError(err error) error {
 	}
 	return &localEncodeError{cause: err}
 }
+
+// localOutcomeError marks a local client-side validation failure of what a
+// workflow handler returned (for example, priority on a FIFO state, an invalid
+// target state, or invalid outcome options). Retrying the same Flow would fail
+// the same way, so the worker fails that single Flow and continues running.
+type localOutcomeError struct{ cause error }
+
+func (e *localOutcomeError) Error() string { return e.cause.Error() }
+func (e *localOutcomeError) Unwrap() error { return e.cause }
+func (e *localOutcomeError) RequestDelivery() RequestDelivery {
+	return RequestDeliveryNotSent
+}
+
+func markLocalOutcomeError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var marked *localOutcomeError
+	if errors.As(err, &marked) {
+		return err
+	}
+	return &localOutcomeError{cause: err}
+}

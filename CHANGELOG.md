@@ -6,9 +6,11 @@
   omit `lease_token` from the native item map instead of sending a literal `"-"`.
 - Fix `SetPolicy` over HTTP and native: send `FLOW.POLICY.SET` as a structured
   command (`0x021E`) over HTTP so `FlowStatePolicy.MaxRunning` works over HTTP,
-  and encode type-level `RetentionTTLMS` / `HistoryMaxEvents` inside the `0x021E`
-  `retention` map so `MaxReleases`, `MaxRunning`, and type-level retention work
-  together in one call.
+  preserve `COMMAND_EXEC` when type-level `RetentionTTLMS` / `HistoryMaxEvents`
+  is sent alone (maintaining compatibility with FerricStore `0.11.4`–`0.12.26`),
+  and encode type-level retention inside the `0x021E` `retention` map when
+  combined with `MaxRunning` or `MaxReleases` (FerricStore `0.12.27+` /
+  `ferricstore2`).
 - Fix `NativeExecutor` waiting-lane management: stop double-allocating mismatched
   lanes on blocking `Pipeline` calls, preserve caller-pinned lanes, reset
   waiting-lane state cleanly across reconnects (ignoring stale releases from prior
@@ -17,14 +19,17 @@
 - Fix `FLOW.CLAIM_DUE` and `FLOW.SCHEDULE.FIRE_DUE` with `BLOCK 0` / `BLOCK_MS 0`
   (including compact `ClaimDue` / `CompleteAndClaim`) so indefinite waits disable
   the default timeout and use a waiting lane.
-- Fix worker lease renewal goroutine and in-flight `ExtendLease` leaks: cancel
-  the renewal context and wait for in-flight extensions when `RunOnce` or `Drain`
-  completes, and check cancellation before acquiring renewal concurrency slots.
+- Fix worker lease renewal goroutine leaks without disrupting shared connections:
+  stop scheduling new renewal ticks or calls before `RunOnce` / `Drain` returns,
+  check cancellation before acquiring renewal concurrency slots, and wait up to a
+  short cap for already-in-flight `ExtendLease` RPCs without canceling them on
+  the shared TCP connection. Also prevent a drain timeout race where a fast
+  handler could settle a timed-out job as retried instead of released.
 - Fix `WorkflowWorker` outcome error classification so pre-send auth, backpressure,
-  closed-client, and handler programming/configuration errors (such as FIFO
-  priority violations) are not misclassified as unstorable outcomes that fail
-  healthy Flows, while genuine codec and payload-size failures still fail Flows
-  cleanly.
+  and closed-client errors are not misclassified as unstorable outcomes that fail
+  healthy Flows, while genuine codec, payload-size, and invalid handler outcome
+  errors (such as FIFO priority violations or invalid transition options) fail
+  only that Flow and let the worker continue.
 - Harden batch, native-decoder, governance, and hydration edge cases: validate
   non-error items in partial-refusal batch replies (`recordsOrNil`), restrict
   first-wins duplicate native map keys to non-OK error frames while rejecting

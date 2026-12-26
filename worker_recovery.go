@@ -81,8 +81,7 @@ func (c *Client) isClosed() bool {
 
 // isLocalEncodeFailure reports whether err was a local codec, wire-encoding, or
 // payload-size failure: trying again with the same value would end the same
-// way. Pre-send auth, backpressure, closed-client, and handler programming
-// errors are not encoding failures and return false.
+// way. Pre-send auth, backpressure, and closed-client errors return false.
 func isLocalEncodeFailure(err error) bool {
 	if err == nil || isOnlyContextError(err) || lostTheServer(err) {
 		return false
@@ -97,6 +96,22 @@ func isLocalEncodeFailure(err error) bool {
 	}
 	var refused *HTTPError
 	return errors.As(err, &refused) && refused != nil && refused.StatusCode == 0 && refused.Code == "request_too_large"
+}
+
+// isUnstorableOutcomeFailure reports whether err was caused by what a workflow
+// handler returned — either an encoding/payload-size failure or an invalid
+// outcome (such as priority on a FIFO state or invalid transition/spawn
+// options). Pre-send auth, backpressure, and closed-client errors return false
+// so they never fail healthy Flows.
+func isUnstorableOutcomeFailure(err error) bool {
+	if isLocalEncodeFailure(err) {
+		return true
+	}
+	if err == nil || isOnlyContextError(err) || lostTheServer(err) {
+		return false
+	}
+	var outcomeErr *localOutcomeError
+	return errors.As(err, &outcomeErr)
 }
 
 // withStorableError has store keep what went wrong: the text and the type of

@@ -47,6 +47,7 @@ func buildFlowPolicySetNative(args []any) (nativeCommand, bool, error) {
 	retry := map[string]any{}
 	retention := map[string]any{}
 	states := map[string]any{}
+	needsStructured := false
 
 	for idx := 1; idx < len(args); {
 		token := strings.ToUpper(asString(args[idx]))
@@ -68,6 +69,9 @@ func buildFlowPolicySetNative(args []any) (nativeCommand, bool, error) {
 				}
 				idx += 2
 			}
+			if _, hasGov := statePolicy["governance"]; hasGov {
+				needsStructured = true
+			}
 			if len(stateRetry) > 0 {
 				statePolicy["retry"] = stateRetry
 			}
@@ -87,6 +91,19 @@ func buildFlowPolicySetNative(args []any) (nativeCommand, bool, error) {
 		idx += 2
 	}
 
+	if _, hasMaxReleases := payload["max_releases"]; hasMaxReleases {
+		needsStructured = true
+	}
+	if len(retention) > 0 && !needsStructured {
+		// FerricStore servers older than 0.12.27 accept type-level retention only
+		// in the text form; use COMMAND_EXEC unless map-only options (MaxRunning
+		// or MaxReleases) require opcode 0x021E.
+		command, err := commandExecNativeCommand("FLOW.POLICY.SET", args)
+		if _, cas := payload["expected_generation"]; cas {
+			command.replayPolicy = nativeReplayNever
+		}
+		return command, true, err
+	}
 	if len(retention) > 0 {
 		payload["retention"] = retention
 	}
