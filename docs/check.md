@@ -21,7 +21,6 @@ package main
 
 import (
 	"context"
-	"time"
 
 	"github.com/ferricstore/ferricstore-go"
 )
@@ -42,24 +41,24 @@ func main() {
 	client := ferricstore.NewClient("127.0.0.1:6388")
 	orders := ferricstore.NewWorkflowClient(client).Workflow("order", "charge")
 	orders.State("charge", charge).State("pack", pack).State("ship", ship)
-	orders.Worker("orders-1", nil, ferricstore.WorkerOptions{}).RunForever(context.Background(), time.Second)
+	orders.Worker("orders-1", nil, ferricstore.WorkerOptions{}).RunOnce(context.Background())
 }
 ```
 
 The checker says:
 
 ```text
-order (orders.go:24)
+order (orders.go:23)
   charge -> pack
   pack -> shipp
   shipp  (no handler: nothing here moves it on)
   ship -> failed
 
-orders.go:15: error FLOW001: "pack" goes to "shipp", which has no handler
+orders.go:14: error FLOW001: "pack" goes to "shipp", which has no handler
   why: no worker takes a Flow in this state, so it stays there
   fix: write "ship" if that is what you mean, or add a handler for it. If the Flow waits there on purpose, for a signal or another program, add no handler, which would end the wait: mark the line with // flow: external
 
-orders.go:19: error FLOW007: "ship" returns nil without an error
+orders.go:18: error FLOW007: "ship" returns nil without an error
   why: nil says nothing about what comes next, so the worker fails the Flow for good
   fix: return ferricstore.CompleteWith(nil), nil when the work is done, or an error to try again
 
