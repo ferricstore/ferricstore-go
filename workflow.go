@@ -161,8 +161,9 @@ func FailWith(err any) FailResult {
 
 // WorkflowHandler does the work of one state and says what happens next. An
 // error follows the [ErrorPolicy] of the worker, which tries again unless you
-// say otherwise. Returning nil without an error is a mistake: the worker stops
-// with "workflow handler returned nil or unknown outcome".
+// say otherwise. Returning nil without an error is a mistake: the Flow fails for
+// good with "workflow handler returned nil or unknown outcome", and the worker
+// goes on with the next one.
 //
 //	var ship ferricstore.WorkflowHandler = func(ctx context.Context, w ferricstore.WorkflowContext) (ferricstore.Outcome, error) {
 //		return ferricstore.TransitionTo("shipped", nil), nil

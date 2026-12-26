@@ -243,6 +243,7 @@ of them. It is deprecated.
 - Every handler has a time limit of its own. The worker extends its lease for as long
   as it runs, so a handler that hangs keeps its Flow.
 - What a handler does outside has an idempotency key.
+- [The checker](check.md) runs in your CI, and you looked at what it recommends.
 - The [policy](retries.md#the-policy) of each type is installed by the deploy, with
   a state for a person where one has to look.
 - Workers finish or drain within the time the machine gives them.

@@ -89,6 +89,7 @@ service.
 |---|---|
 | to send mails, encode videos, call slow services in the background | [Queue workers](docs/queues.md) |
 | a process of several steps, such as charge, pack, ship | [Workflows and states](docs/workflows.md) |
+| to find mistakes in a workflow before it runs | [Check a workflow](docs/check.md) |
 | to choose what is tried again, and how often | [Retries and errors](docs/retries.md) |
 | to hand data to a worker, small or many megabytes | [Payloads and values](docs/values.md) |
 | to split work into parts and join them again | [Children and fan-out](docs/children.md) |
