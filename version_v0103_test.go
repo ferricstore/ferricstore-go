@@ -3,7 +3,7 @@ package ferricstore
 import "testing"
 
 func TestCompactQueryStorageReleaseVersions(t *testing.T) {
-	if SDKVersion != "0.20.0" {
+	if SDKVersion != "0.21.0" {
 		t.Fatalf("SDKVersion = %q", SDKVersion)
 	}
 	if MinimumServerVersion != "0.11.4" {
