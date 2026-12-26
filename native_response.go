@@ -96,7 +96,16 @@ func decodeNativeResponseFrameWithCodecsAndMode(
 			wireBytes: len(body),
 		}, nil
 	}
-	value, rest, err := decodeNativeOwnedValue(body[2:])
+	var (
+		value any
+		rest  []byte
+		err   error
+	)
+	if status != nativeStatusOK {
+		value, rest, err = decodeNativeOwnedErrorValue(body[2:])
+	} else {
+		value, rest, err = decodeNativeOwnedValue(body[2:])
+	}
 	if err != nil {
 		return nativeResponse{}, err
 	}
@@ -188,6 +197,7 @@ func (e *NativeExecutor) closeConnLocked() error {
 	e.flow = nil
 	e.responseCodecs = nativeResponseCodecs{}
 	e.claimPreference = false
+	e.resetWaitingLanesLocked()
 	if e.connectionDone != nil {
 		close(e.connectionDone)
 		e.connectionDone = nil

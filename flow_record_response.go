@@ -52,6 +52,17 @@ func recordsOrNil(value any, codec Codec, expected int) ([]FlowRecord, error) {
 			if len(items) != expected {
 				return nil, fmt.Errorf("flow batch returned %d answers, expected %d", len(items), expected)
 			}
+			for index, item := range items {
+				if _, refused := refusals[index]; refused {
+					continue
+				}
+				if isOKScalar(item) {
+					continue
+				}
+				if _, err := recordFromNative(item, codec); err != nil {
+					return nil, fmt.Errorf("flow batch item %d: %w", index, err)
+				}
+			}
 			return nil, refusals
 		}
 	}

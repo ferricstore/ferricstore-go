@@ -57,3 +57,24 @@ func markCommandNotSent(err error) error {
 	}
 	return &commandNotSentError{cause: err}
 }
+
+// localEncodeError marks a local codec, wire-encoding, or payload-size failure
+// that occurred before a command reached the server.
+type localEncodeError struct{ cause error }
+
+func (e *localEncodeError) Error() string { return e.cause.Error() }
+func (e *localEncodeError) Unwrap() error { return e.cause }
+func (e *localEncodeError) RequestDelivery() RequestDelivery {
+	return RequestDeliveryNotSent
+}
+
+func markLocalEncodeError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var marked *localEncodeError
+	if errors.As(err, &marked) {
+		return err
+	}
+	return &localEncodeError{cause: err}
+}

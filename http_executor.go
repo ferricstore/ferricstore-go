@@ -283,7 +283,7 @@ func (e *HTTPExecutor) executeBatch(
 	if err != nil {
 		return nil, markCommandNotSent(&HTTPError{
 			Code: "invalid_request", Message: "encode FerricStore HTTP request: " + safeHTTPErrorText(err),
-			SafeToRetry: true, Cause: err,
+			SafeToRetry: true, Cause: markLocalEncodeError(err),
 		})
 	}
 	if int64(len(body)) > options.MaxRequestBytes {

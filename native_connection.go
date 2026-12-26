@@ -407,29 +407,29 @@ func (e *NativeExecutor) writeRequest(ctx context.Context, opcode uint16, laneID
 			body, err = raw.encodeNativeCustomPayload(maxFrameBytes)
 			if err != nil {
 				e.writeEncodeMu.Unlock()
-				return nil, markCommandNotSent(err)
+				return nil, markCommandNotSent(markLocalEncodeError(err))
 			}
 		default:
 			e.writeEncodeMu.Unlock()
-			return nil, markCommandNotSent(errors.New("ferricstore native custom payload must be raw bytes"))
+			return nil, markCommandNotSent(markLocalEncodeError(errors.New("ferricstore native custom payload must be raw bytes")))
 		}
 	} else {
 		body, err = encodeNativeValueWithLimit(payload, maxFrameBytes)
 		if err != nil {
 			e.writeEncodeMu.Unlock()
-			return nil, markCommandNotSent(err)
+			return nil, markCommandNotSent(markLocalEncodeError(err))
 		}
 	}
 	if len(body) > math.MaxUint32 {
 		e.writeEncodeMu.Unlock()
-		return nil, markCommandNotSent(errors.New("ferricstore native request body is too large"))
+		return nil, markCommandNotSent(markLocalEncodeError(errors.New("ferricstore native request body is too large")))
 	}
 	if len(body) > maxFrameBytes {
 		e.writeEncodeMu.Unlock()
-		return nil, markCommandNotSent(fmt.Errorf(
+		return nil, markCommandNotSent(markLocalEncodeError(fmt.Errorf(
 			"ferricstore native request body exceeds server-advertised %d-byte frame limit",
 			maxFrameBytes,
-		))
+		)))
 	}
 
 	if err := e.writeMu.LockContext(ctx); err != nil {

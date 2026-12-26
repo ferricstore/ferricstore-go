@@ -298,6 +298,7 @@ return err
 | `GovernanceApprovalRequired` | a person has to say yes first |
 | `GovernanceEffectDenied` | the effect may not be done as asked |
 | `GovernanceUnavailable` | the server could not look; ask again |
+| `GovernanceConflict` | a governance record already changed to a conflicting state |
 
 ## Seeing all of it
 

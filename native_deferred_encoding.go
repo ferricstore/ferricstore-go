@@ -40,14 +40,14 @@ func (*BufferedExecutor) supportsNativeRequestContextArguments()       {}
 func encodeNativeDeferredCodecValue(value nativeDeferredCodecValue) (any, error) {
 	encoded, err := value.codec.Encode(value.value)
 	if err != nil {
-		return nil, err
+		return nil, markLocalEncodeError(err)
 	}
 	if _, nested := encoded.(nativeDeferredCodecValue); nested {
-		return nil, fmt.Errorf("ferricstore codec returned an internal deferred value")
+		return nil, markLocalEncodeError(fmt.Errorf("ferricstore codec returned an internal deferred value"))
 	}
 	if value.maxEncodedBytes > 0 {
 		if err := validateEncodedByteLimit(value.command, value.encodedValueLabel, encoded, value.maxEncodedBytes); err != nil {
-			return nil, err
+			return nil, markLocalEncodeError(err)
 		}
 	}
 	return encoded, nil

@@ -88,12 +88,7 @@ func buildFlowPolicySetNative(args []any) (nativeCommand, bool, error) {
 	}
 
 	if len(retention) > 0 {
-		// Servers take the retention of a type only in the text form.
-		command, err := commandExecNativeCommand("FLOW.POLICY.SET", args)
-		if _, cas := payload["expected_generation"]; cas {
-			command.replayPolicy = nativeReplayNever
-		}
-		return command, true, err
+		payload["retention"] = retention
 	}
 	if len(retry) > 0 {
 		payload["retry"] = retry

@@ -173,20 +173,19 @@ func (b *heldBatch) hold(records []FlowRecord) {
 // run returns once every job is settled. A handler that a drain gave up on
 // may still be running then; nothing it returns is used.
 func (b *heldBatch) run(ctx context.Context, concurrency int) {
-	defer b.keepLeases(ctx)()
 	workers := max(1, min(concurrency, len(b.jobs)))
-	if b.drain == nil {
-		if workers == 1 {
-			b.work(ctx)
-			return
-		}
-	} else {
+	if b.drain != nil {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithCancel(ctx)
 		defer cancel()
 		done := make(chan struct{})
 		defer close(done)
 		go b.watch(done, cancel)
+	}
+	defer b.keepLeases(ctx)()
+	if b.drain == nil && workers == 1 {
+		b.work(ctx)
+		return
 	}
 	for range workers {
 		go b.work(ctx)
@@ -271,13 +270,18 @@ func (b *heldBatch) watch(done <-chan struct{}, cancel context.CancelFunc) {
 	select {
 	case <-done:
 	case <-b.drain.expired:
+		claims, errs, taken := b.take(heldRunning)
 		cancel()
-		b.handBack(heldRunning)
+		b.finishHandBack(claims, errs, taken)
 	}
 }
 
 func (b *heldBatch) handBack(phase heldPhase) {
 	claims, errs, taken := b.take(phase)
+	b.finishHandBack(claims, errs, taken)
+}
+
+func (b *heldBatch) finishHandBack(claims []ClaimedItem, errs []error, taken int) {
 	if taken == 0 {
 		return
 	}

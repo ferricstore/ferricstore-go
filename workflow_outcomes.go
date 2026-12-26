@@ -83,9 +83,8 @@ func (w *WorkflowWorker) settle(ctx context.Context, handled handledJob, errorPo
 		settled.handlerFailed(handled.err)
 		return false
 	}
-	traced, trace := traceSends(ctx)
-	err := w.applyHandled(traced, handled, errorPolicy)
-	if trace.refusedHere(err) && handled.context.uncertainty() == nil {
+	err := w.applyHandled(ctx, handled, errorPolicy)
+	if handled.err == nil && isLocalEncodeFailure(err) && handled.context.uncertainty() == nil {
 		if errorPolicy == ErrorPolicyReturn {
 			settled.handlerFailed(err)
 			return false

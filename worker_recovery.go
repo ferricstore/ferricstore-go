@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -80,33 +79,20 @@ func (c *Client) isClosed() bool {
 	}
 }
 
-// sendTrace remembers whether a command was handed to the connection.
-type sendTrace struct{ sent atomic.Bool }
-
-type sendTraceKey struct{}
-
-func traceSends(ctx context.Context) (context.Context, *sendTrace) {
-	trace := &sendTrace{}
-	return context.WithValue(ctx, sendTraceKey{}, trace), trace
-}
-
-func noteSend(ctx context.Context) {
-	if ctx == nil {
-		return
-	}
-	if trace, ok := ctx.Value(sendTraceKey{}).(*sendTrace); ok {
-		trace.sent.Store(true)
-	}
-}
-
-// refusedHere reports whether err was found in this process, by a codec or by a
-// check of this package: trying again would end the same way.
-func (t *sendTrace) refusedHere(err error) bool {
+// isLocalEncodeFailure reports whether err was a local codec, wire-encoding, or
+// payload-size failure: trying again with the same value would end the same
+// way. Pre-send auth, backpressure, closed-client, and handler programming
+// errors are not encoding failures and return false.
+func isLocalEncodeFailure(err error) bool {
 	if err == nil || isOnlyContextError(err) || lostTheServer(err) {
 		return false
 	}
-	var notSent *commandNotSentError
-	if !t.sent.Load() || errors.As(err, &notSent) {
+	var encodeErr *localEncodeError
+	if errors.As(err, &encodeErr) {
+		return true
+	}
+	var limitErr nativeEncodeLimitError
+	if errors.As(err, &limitErr) {
 		return true
 	}
 	var refused *HTTPError
@@ -118,9 +104,8 @@ func (t *sendTrace) refusedHere(err error) bool {
 func withStorableError(ctx context.Context, err error, store func(context.Context, any) error) error {
 	var stored error
 	for _, payload := range []any{errorPayload(err), err.Error(), nil} {
-		traced, trace := traceSends(ctx)
-		stored = store(traced, payload)
-		if !trace.refusedHere(stored) {
+		stored = store(ctx, payload)
+		if !isLocalEncodeFailure(stored) {
 			return stored
 		}
 	}

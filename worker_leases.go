@@ -46,29 +46,55 @@ func (opts WorkerOptions) renewedLeaseMS() int64 {
 
 // keepLeases extends the leases of the jobs that are not settled yet, each third
 // of their length, until stop is called. It costs nothing for a batch that is
-// done before the first is due.
+// done before the first is due, and stop cancels and waits for any in-flight
+// renewal before returning.
 func (b *heldBatch) keepLeases(ctx context.Context) (stop func()) {
 	if b.leaseMS <= 0 || b.extend == nil {
 		return func() {}
 	}
 	lease := time.Duration(min(b.leaseMS, int64(24*time.Hour/time.Millisecond))) * time.Millisecond
 	every := max(lease/leaseRenewals, time.Millisecond)
+	renewCtx, cancelRenew := context.WithCancel(ctx)
 	done := make(chan struct{})
+	callbackDone := make(chan struct{})
+	var (
+		mu       sync.Mutex
+		stopped  bool
+		stopOnce sync.Once
+	)
 	timer := time.AfterFunc(every, func() {
+		defer close(callbackDone)
+		mu.Lock()
+		if stopped {
+			mu.Unlock()
+			return
+		}
+		mu.Unlock()
 		ticker := time.NewTicker(every)
 		defer ticker.Stop()
 		for {
-			b.extendLeases(ctx, lease, done)
+			b.extendLeases(renewCtx, lease, done)
 			select {
 			case <-done:
+				return
+			case <-renewCtx.Done():
 				return
 			case <-ticker.C:
 			}
 		}
 	})
 	return func() {
-		timer.Stop()
-		close(done)
+		stopOnce.Do(func() {
+			mu.Lock()
+			stopped = true
+			fired := !timer.Stop()
+			close(done)
+			cancelRenew()
+			mu.Unlock()
+			if fired {
+				<-callbackDone
+			}
+		})
 	}
 }
 
@@ -76,8 +102,7 @@ func (b *heldBatch) keepLeases(ctx context.Context) (stop func()) {
 // again at the next turn: the server decides who holds the Flow when the work
 // is done.
 func (b *heldBatch) extendLeases(ctx context.Context, lease time.Duration, done <-chan struct{}) {
-	// Cancelling a request would end the connection for others too.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lease)
+	callCtx, cancel := context.WithTimeout(ctx, lease)
 	defer cancel()
 	slots := make(chan struct{}, leaseRenewalsAtOnce)
 	var asked sync.WaitGroup
@@ -85,6 +110,15 @@ func (b *heldBatch) extendLeases(ctx context.Context, lease time.Duration, done 
 	for index := range b.jobs {
 		select {
 		case <-done:
+			return
+		case <-callCtx.Done():
+			return
+		default:
+		}
+		select {
+		case <-done:
+			return
+		case <-callCtx.Done():
 			return
 		case slots <- struct{}{}:
 		}
@@ -99,7 +133,7 @@ func (b *heldBatch) extendLeases(ctx context.Context, lease time.Duration, done 
 				<-slots
 				asked.Done()
 			}()
-			b.extended(index, claim, b.extend(ctx, claim))
+			b.extended(index, claim, b.extend(callCtx, claim))
 		}()
 	}
 }

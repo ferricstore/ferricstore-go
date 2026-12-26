@@ -547,7 +547,6 @@ func TestWorkflowInstallsFIFOStatePolicyAndRejectsPriorityTransition(t *testing.
 			"lease_token":   "lease-1",
 			"fencing_token": int64(9),
 		}},
-		[]byte("OK"),
 	}}
 	client := NewClientWithExecutor(exec)
 	workflow := NewWorkflowClient(client).Workflow("order", "created")
@@ -566,22 +565,11 @@ func TestWorkflowInstallsFIFOStatePolicyAndRejectsPriorityTransition(t *testing.
 	}
 
 	_, err := workflow.Worker("worker-1", []string{"created"}, WorkerOptions{BatchSize: 1}).RunOnce(context.Background())
-	if err != nil {
-		t.Fatal(err)
+	if err == nil || !strings.Contains(err.Error(), "priority is not supported for fifo state") {
+		t.Fatalf("expected fifo priority error, got %v", err)
 	}
-	assertFailedInsteadOfMoved(t, exec.calls[2:])
-}
-
-// assertFailedInsteadOfMoved checks that a Flow whose handler asked for something
-// impossible ended as failed, and says why.
-func assertFailedInsteadOfMoved(t *testing.T, calls [][]any) {
-	t.Helper()
-	if len(calls) != 1 || calls[0][0] != "FLOW.FAIL" {
-		t.Fatalf("the impossible move sent %#v", calls)
-	}
-	reason := asString(calls[0][indexOf(calls[0], "ERROR")+1])
-	if !strings.Contains(reason, "cannot be stored") || !strings.Contains(reason, "priority is not supported for fifo state") {
-		t.Fatalf("the Flow failed with %q", reason)
+	if len(exec.calls) != 2 {
+		t.Fatalf("expected policy and claim calls only, got %#v", exec.calls)
 	}
 }
 

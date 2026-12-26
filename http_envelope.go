@@ -69,7 +69,7 @@ func HTTPCommandDisposition(name string) string {
 }
 
 var httpStructuredFlowCommands = map[string]struct{}{
-	"FLOW.CREATE": {}, "FLOW.VALUE.PUT": {}, "FLOW.VALUE.MGET": {}, "FLOW.STEP_CONTINUE": {}, "FLOW.START_AND_CLAIM": {},
+	"FLOW.CREATE": {}, "FLOW.POLICY.SET": {}, "FLOW.VALUE.PUT": {}, "FLOW.VALUE.MGET": {}, "FLOW.STEP_CONTINUE": {}, "FLOW.START_AND_CLAIM": {},
 	"FLOW.RUN_STEPS_MANY": {}, "FLOW.SPAWN_CHILDREN": {}, "FLOW.SCHEDULE.CREATE": {}, "FLOW.SCHEDULE.GET": {},
 	"FLOW.SCHEDULE.DELETE": {}, "FLOW.SCHEDULE.FIRE_DUE": {}, "FLOW.SCHEDULE.LIST": {},
 	"FLOW.SCHEDULE.FIRE": {}, "FLOW.SCHEDULE.PAUSE": {}, "FLOW.SCHEDULE.RESUME": {},
@@ -157,7 +157,11 @@ func encodeHTTPValueWithState(value any, state *httpEncodeState) (any, error) {
 	if wrapped, ok := value.(nativeJSONCommandArg); ok {
 		value = wrapped.value
 	}
-	return encodeHTTPReflect(reflect.ValueOf(value), state, 0)
+	encoded, err := encodeHTTPReflect(reflect.ValueOf(value), state, 0)
+	if err != nil {
+		return nil, markLocalEncodeError(err)
+	}
+	return encoded, nil
 }
 
 func encodeHTTPReflect(value reflect.Value, state *httpEncodeState, depth int) (any, error) {

@@ -77,9 +77,11 @@ func (c *Client) hydrateOmittedPayloads(ctx context.Context, records []FlowRecor
 		return fmt.Errorf("read omitted payloads: %w", err)
 	}
 	for position, index := range omitted {
-		if values[position] != nil {
-			records[index].Payload = values[position]
+		if values[position] == nil || leftOut(values[position]) {
+			continue
 		}
+		records[index].Payload = values[position]
+		records[index].PayloadOmitted = false
 	}
 	return nil
 }
@@ -103,13 +105,18 @@ func (c *Client) GetWithPayload(ctx context.Context, id string, partitionKey str
 	if err != nil || record == nil {
 		return nil, err
 	}
-	var targets []*any
-	var refs []string
-	var largest int64
-	for _, stored := range []struct {
+	type omittedTarget struct {
 		name  string
 		value *any
-	}{{"payload", &record.Payload}, {"result", &record.Result}, {"error", &record.Error}} {
+	}
+	var targets []omittedTarget
+	var refs []string
+	var largest int64
+	for _, stored := range []omittedTarget{
+		{name: "payload", value: &record.Payload},
+		{name: "result", value: &record.Result},
+		{name: "error", value: &record.Error},
+	} {
 		omitted, err := responseFlag(record.Raw[stored.name+"_omitted"])
 		if err != nil {
 			return nil, err
@@ -122,7 +129,7 @@ func (c *Client) GetWithPayload(ctx context.Context, id string, partitionKey str
 		if err != nil {
 			return nil, err
 		}
-		refs, targets, largest = append(refs, ref), append(targets, stored.value), max(largest, size)
+		refs, targets, largest = append(refs, ref), append(targets, stored), max(largest, size)
 	}
 	if len(refs) == 0 {
 		return record, nil
@@ -132,7 +139,20 @@ func (c *Client) GetWithPayload(ctx context.Context, id string, partitionKey str
 		return nil, fmt.Errorf("read omitted values: %w", err)
 	}
 	for index, value := range read {
-		*targets[index] = value
+		if value == nil || leftOut(value) {
+			continue
+		}
+		*targets[index].value = value
+		switch targets[index].name {
+		case "payload":
+			record.PayloadOmitted = false
+		case "error":
+			reason, err := flowFailureReason(record.Error)
+			if err != nil {
+				return nil, err
+			}
+			record.FailureReason = reason
+		}
 	}
 	return record, nil
 }

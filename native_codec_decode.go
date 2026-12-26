@@ -10,9 +10,10 @@ import (
 const nativeMaxDecodeDepth = 64
 
 type nativeDecodeBudget struct {
-	maxDepth   int
-	remaining  int
-	copyBinary bool
+	maxDepth           int
+	remaining          int
+	copyBinary         bool
+	allowDuplicateKeys bool
 }
 
 func decodeNativeValue(data []byte) (any, []byte, error) {
@@ -20,7 +21,7 @@ func decodeNativeValue(data []byte) (any, []byte, error) {
 }
 
 func decodeNativeValueWithLimits(data []byte, maxDepth, maxItems int) (any, []byte, error) {
-	return decodeNativeValueWithOwnership(data, maxDepth, maxItems, true)
+	return decodeNativeValueWithOptions(data, maxDepth, maxItems, true, false)
 }
 
 // decodeNativeOwnedValue decodes a response buffer whose ownership is being
@@ -28,14 +29,26 @@ func decodeNativeValueWithLimits(data []byte, maxDepth, maxItems int) (any, []by
 // into that buffer, avoiding another payload-sized allocation while preventing
 // append from overwriting adjacent encoded fields.
 func decodeNativeOwnedValue(data []byte) (any, []byte, error) {
-	return decodeNativeValueWithOwnership(data, nativeMaxDecodeDepth, nativeMaxContainerItems, false)
+	return decodeNativeValueWithOptions(data, nativeMaxDecodeDepth, nativeMaxContainerItems, false, false)
 }
 
-func decodeNativeValueWithOwnership(data []byte, maxDepth, maxItems int, copyBinary bool) (any, []byte, error) {
+// decodeNativeOwnedErrorValue decodes a non-OK error frame payload. FerricStore
+// up to 0.12.26 repeats keys in governance refusal error maps, where the first
+// occurrence holds the specific rule code.
+func decodeNativeOwnedErrorValue(data []byte) (any, []byte, error) {
+	return decodeNativeValueWithOptions(data, nativeMaxDecodeDepth, nativeMaxContainerItems, false, true)
+}
+
+func decodeNativeValueWithOptions(data []byte, maxDepth, maxItems int, copyBinary, allowDuplicateKeys bool) (any, []byte, error) {
 	if maxDepth < 0 || maxItems <= 0 {
 		return nil, nil, errors.New("ferricstore native decoder limits are invalid")
 	}
-	budget := &nativeDecodeBudget{maxDepth: maxDepth, remaining: maxItems, copyBinary: copyBinary}
+	budget := &nativeDecodeBudget{
+		maxDepth:           maxDepth,
+		remaining:          maxItems,
+		copyBinary:         copyBinary,
+		allowDuplicateKeys: allowDuplicateKeys,
+	}
 	return decodeNativeValueBudget(data, budget, 0)
 }
 
@@ -124,15 +137,22 @@ func decodeNativeValueBudget(data []byte, budget *nativeDecodeBudget, depth int)
 			}
 			key := string(rest[:keySize])
 			rest = rest[keySize:]
+			if _, exists := mapping[key]; exists {
+				if !budget.allowDuplicateKeys {
+					return nil, nil, fmt.Errorf("ferricstore native map contains duplicate key %q", key)
+				}
+				// FerricStore up to 0.12.26 sends a governance refusal with its
+				// code twice. The first says why, the second is a general "error".
+				_, next, err := decodeNativeValueBudget(rest, budget, depth+1)
+				if err != nil {
+					return nil, nil, err
+				}
+				rest = next
+				continue
+			}
 			value, next, err := decodeNativeValueBudget(rest, budget, depth+1)
 			if err != nil {
 				return nil, nil, err
-			}
-			// FerricStore up to 0.12.26 sends a governance refusal with its
-			// code twice. The first says why, the second is a general "error".
-			if _, exists := mapping[key]; exists {
-				rest = next
-				continue
 			}
 			mapping[key] = value
 			rest = next

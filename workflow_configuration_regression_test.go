@@ -81,7 +81,6 @@ func TestWorkflowRemembersInstalledFIFOPoliciesForWorkerValidation(t *testing.T)
 			"id": "flow-1", "type": "order", "state": "created",
 			"partition_key": "tenant:1", "lease_token": "lease-1", "fencing_token": int64(9),
 		}},
-		[]byte("OK"),
 	}}
 	workflow := NewWorkflowClient(NewClientWithExecutor(exec)).Workflow("order", "created")
 	workflow.State("created", func(context.Context, WorkflowContext) (Outcome, error) {
@@ -95,10 +94,12 @@ func TestWorkflowRemembersInstalledFIFOPoliciesForWorkerValidation(t *testing.T)
 	}
 	_, err := workflow.Worker("worker-1", []string{"created"}, WorkerOptions{BatchSize: 1}).
 		RunOnce(context.Background())
-	if err != nil {
-		t.Fatal(err)
+	if err == nil || !strings.Contains(err.Error(), "priority is not supported for fifo state") {
+		t.Fatalf("worker FIFO validation error = %v", err)
 	}
-	assertFailedInsteadOfMoved(t, exec.calls[2:])
+	if len(exec.calls) != 2 {
+		t.Fatalf("FIFO policy and claim calls = %#v; priority transition reached transport", exec.calls)
+	}
 }
 
 func TestWorkflowInstallPolicyRejectsConflictingStatePolicySources(t *testing.T) {

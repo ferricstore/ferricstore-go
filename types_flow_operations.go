@@ -239,8 +239,6 @@ type PolicyOptions struct {
 	ExpectedGeneration *int64
 	// StatePolicies holds the policies of single states, with their Mode and
 	// how many may run at once. A state may be in States or here, not in both.
-	// MaxRunning of a state does not go together with RetentionTTLMS and
-	// HistoryMaxEvents of the type: set those in a call of their own.
 	StatePolicies map[string]FlowStatePolicy
 	// IndexedAttributes are up to 3 attribute names that searches and counts
 	// can use. nil keeps the present ones, and an empty list removes them.
