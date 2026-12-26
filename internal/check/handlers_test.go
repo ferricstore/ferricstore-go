@@ -171,6 +171,24 @@ func TestChildrenThatLeadToAStateWithoutAHandler(t *testing.T) {
 	contains(t, one.Message, `"give_up"`)
 }
 
+func TestTheStateAfterAFailedChildCountsOnlyWhenAFlowCanComeThere(t *testing.T) {
+	t.Parallel()
+	const lost = "FLOW001 error resizing"
+	for options, codes := range map[string][]string{
+		`OnChildFailed: "ignore"`:                  nil,
+		`OnChildFailed: "ignore", Wait: "all"`:     nil,
+		`OnChildFailed: "fail_parent"`:             {lost},
+		`OnChildFailed: "ignore", Wait: "any"`:     {lost}, // When every child failed.
+		`OnChildFailed: setting()`:                 {lost},
+		`OnChildFailed: "ignore", Wait: setting()`: {lost},
+	} {
+		t.Run(options, func(t *testing.T) {
+			code := strings.ReplaceAll(photos, `"FAILURE",`, `"lost", `+options+",")
+			checkCode(t, code+"\nvar setting func() string").finds(codes...)
+		})
+	}
+}
+
 func TestEveryWayToMakeATransition(t *testing.T) {
 	t.Parallel()
 	for name, body := range map[string]string{

@@ -175,13 +175,27 @@ func (r *reader) fromOptions(kind string, node ast.Expr, options value) *outcome
 }
 
 func (r *reader) waitForChildren(node ast.Expr, options value) *outcome {
-	return r.outcome(outcome{
+	made := outcome{
 		kind:    children,
 		node:    node,
 		targets: r.textsOf(r.setting(options, "WaitState")),
 		success: r.textsOf(r.setting(options, "Success")),
 		failure: r.textsOf(r.setting(options, "Failure")),
-	})
+	}
+	if r.ignoresFailedChildren(options) {
+		made.failure = made.success
+	}
+	return r.outcome(made)
+}
+
+// ignoresFailedChildren is true when children that failed never send their parent
+// to the state Failure. With "any" it goes there when not one of them went well.
+func (r *reader) ignoresFailedChildren(options value) bool {
+	is := func(field, text string) bool {
+		found := r.textsOf(r.setting(options, field))
+		return found != nil && len(found.texts) == 1 && found.texts[0] == text
+	}
+	return is("OnChildFailed", "ignore") && (r.setting(options, "Wait").empty() || is("Wait", "all"))
 }
 
 // holder returns the variable that a value is assigned to where it is made.
