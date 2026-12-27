@@ -111,26 +111,26 @@ func TestDurableStepDocsCoverVersionMigrationAndWorkerRecovery(t *testing.T) {
 	}
 }
 
-func TestDocsNameTheMinimumServerVersion(t *testing.T) {
+func TestDocsNameTheTargetServerVersion(t *testing.T) {
 	for _, path := range []string{"README.md", "docs/configuration.md"} {
 		contents, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		docs := strings.Join(strings.Fields(string(contents)), " ")
-		if !strings.Contains(docs, "Go SDK "+SDKVersion+" requires FerricStore "+MinimumServerVersion) {
-			t.Errorf("%s does not say which FerricStore this SDK requires", path)
+		if !strings.Contains(docs, "Go SDK "+SDKVersion+" targets `ferricstore2` "+pinnedFerricStore2Version) {
+			t.Errorf("%s does not say which ferricstore2 version this SDK targets", path)
 		}
 	}
 }
 
-func TestRewindReasonIntegrationIsExcludedOnlyFromCompatibilityFloor(t *testing.T) {
+func TestRewindReasonIntegrationRunsOnFerricStore2(t *testing.T) {
 	rewind, err := os.ReadFile("integration_flow_rewind_reason_test.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(rewind), "//go:build integration && !compatibility_floor") {
-		t.Fatal("rewind-reason persistence must be excluded only from the explicit compatibility-floor tag")
+	if !strings.Contains(string(rewind), "//go:build integration") || strings.Contains(string(rewind), "compatibility_floor") {
+		t.Fatal("rewind-reason persistence must run unconditionally under the integration tag")
 	}
 
 	workflow, err := os.ReadFile(".github/workflows/test.yml")
@@ -138,18 +138,15 @@ func TestRewindReasonIntegrationIsExcludedOnlyFromCompatibilityFloor(t *testing.
 		t.Fatal(err)
 	}
 	workflowText := string(workflow)
-	if !strings.Contains(workflowText, "go-test-tags: \"integration,compatibility_floor\"") {
-		t.Fatal("the 0.11.4 compatibility lane must opt out of the 0.11.19-only rewind test")
-	}
-	if !strings.Contains(workflowText, "go-test-tags: \"integration\"") {
-		t.Fatal("the latest integration lane must retain the rewind test")
+	if strings.Contains(workflowText, "compatibility_floor") {
+		t.Fatal("CI workflow must not retain legacy compatibility_floor matrix lanes")
 	}
 
-	runner, err := os.ReadFile("scripts/integration-docker.sh")
+	runner, err := os.ReadFile("scripts/integration.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(runner), "FERRICSTORE_GO_TEST_TAGS") {
-		t.Fatal("the integration runner must honor the matrix test-tag selection")
+	if !strings.Contains(string(runner), "-tags=integration") {
+		t.Fatal("the integration runner must execute the integration build tag")
 	}
 }

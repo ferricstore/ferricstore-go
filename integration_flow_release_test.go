@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// requireFlowRelease skips the test on servers older than ferricstore2 0.2.11.
+// requireFlowRelease verifies that ferricstore2 supports FLOW.RELEASE.
 func requireFlowRelease(t *testing.T, ctx context.Context, client *Client) {
 	t.Helper()
 	err := client.Release(ctx, ReleaseOptions{ID: "missing", LeaseToken: "none", PartitionKey: "none"})
@@ -18,9 +18,6 @@ func requireFlowRelease(t *testing.T, ctx context.Context, client *Client) {
 	}
 	if strings.Contains(err.Error(), "flow not found") {
 		return
-	}
-	if text := strings.ToLower(err.Error()); strings.Contains(text, "unknown command") || strings.Contains(text, "unsupported") || strings.Contains(text, "opcode") {
-		t.Skipf("the server has no FLOW.RELEASE: %v", err)
 	}
 	t.Fatal(err)
 }

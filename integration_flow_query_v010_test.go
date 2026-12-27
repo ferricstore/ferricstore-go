@@ -93,7 +93,7 @@ func TestIntegrationFlowQueryPlannerV010(t *testing.T) {
 		if len(index.CoveringFields) == 0 ||
 			index.Format.QueryRow == "" || index.Format.Key == "" ||
 			index.Format.Entry == "" || index.Format.Reverse == "" {
-			t.Fatalf("FLOW.QUERY.INDEXES missing 0.11 coverage metadata: %#v", index)
+			t.Fatalf("FLOW.QUERY.INDEXES missing coverage metadata: %#v", index)
 		}
 	}
 

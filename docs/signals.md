@@ -84,9 +84,9 @@ A signal needs no lease, so a web server can send one. If the state is not the
 expected one, the error says `state mismatch` (or `wrong state`): often the
 visitor paid twice, or cancelled in the meantime.
 
-On FerricStore, a repeated signal that already moved the Flow is refused with that
-same error, in spite of its `IdempotencyKey`; `ferricstore2` answers it like the
-first one. Treat the refusal as "done before" when the Flow has moved on.
+A repeated signal with the same `IdempotencyKey` is answered like the first one
+on `ferricstore2`. If the Flow has moved on under a different signal, treat
+`state mismatch` as already progressed.
 
 ## Giving up after a while
 
@@ -109,10 +109,8 @@ A signal that comes in time moves the order on, and the handler for
 
 ## Waking a worker
 
-A signal to a Flow is not the same as a message between programs. For news that may
-get lost, such as "the prices changed", use [Pub/Sub](stores.md#messages). To hear
-the moment that work comes due, use [push](push.md), or on FerricStore the
-[wake events](push.md#wake-events-on-ferricstore).
+A signal delivers a durable event directly to a specific Flow. To receive newly
+due work across a type the moment it becomes runnable, use [push](push.md).
 
 ## Next
 

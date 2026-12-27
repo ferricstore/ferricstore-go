@@ -1,4 +1,4 @@
-//go:build integration && !compatibility_floor
+//go:build integration
 
 package ferricstore
 
@@ -9,9 +9,6 @@ import (
 	"strings"
 	"testing"
 )
-
-// Fan-in needs server 0.11.19 or newer: older servers never make a parent
-// claimable again once its child group resolves.
 
 func runChildrenWorkflowsUntilTerminal(ctx context.Context, t *testing.T, client *Client, id, partition string, workers ...*WorkflowWorker) *FlowRecord {
 	t.Helper()
@@ -187,8 +184,7 @@ func TestIntegrationWaitForChildrenWritesChildValues(t *testing.T) {
 				t.Fatalf("parent = %#v, %v; want waiting for children", record, err)
 			}
 
-			// One value per read: servers before 0.12.21 return only the first
-			// of several VALUE options in a text FLOW.GET.
+			// Verify both shared and per-child values are readable.
 			readChild := func(childID, value string) *FlowRecord {
 				got, err := client.Get(ctx, childID, partition, []string{value})
 				if err != nil || got == nil {

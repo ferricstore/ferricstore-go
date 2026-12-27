@@ -7,16 +7,7 @@ minutes: a server, a program that adds a job, and a worker that does it.
 
 ## 1. Start a server
 
-Either one of the two servers runs this page
-([what is the difference?](concepts.md#two-servers)).
-
-FerricStore, with Docker, from a checkout of this repository:
-
-```bash
-docker compose up -d ferricstore
-```
-
-Or `ferricstore2`, one program without Docker:
+Download and start `ferricstore2` (`v0.2.15`):
 
 ```bash
 VERSION=0.2.15 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
@@ -24,10 +15,8 @@ curl -L https://github.com/ferricstore/ferricstore2/releases/download/v$VERSION/
 ./ferricstore2-v$VERSION-$PLATFORM/ferricstore2 --data-dir ./flows
 ```
 
-It is ready when it prints `READY port=6388`. From ferricstore2 0.2.14 on,
-`npx @ferricstore/ferricstore2 --data-dir ./flows` does the same.
-
-Both listen on `127.0.0.1:6388`.
+It is ready when it prints `READY port=6388` and listens on `127.0.0.1:6388`.
+You can also run `npx @ferricstore/ferricstore2 --data-dir ./flows`.
 
 ## 2. Get the SDK
 
@@ -111,8 +100,7 @@ if err != nil {
 fmt.Println("completed", result.Completed)
 ```
 
-`Drain` lets the running handlers finish and hands other jobs back. It needs
-`ferricstore2` 0.2.11 or newer; on FerricStore use `Stop`
+`Drain` lets the running handlers finish and hands other jobs back
 ([Production](production.md#shutting-down)).
 
 ## What next

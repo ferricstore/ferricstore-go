@@ -76,7 +76,6 @@ joining opening.mp4
 joining ending.mp4
 ```
 
-Needs FerricStore 0.11.19 or newer, or `ferricstore2`.
 [examples/fanout](../examples/fanout/main.go) is a longer program that also
 handles a part that fails.
 

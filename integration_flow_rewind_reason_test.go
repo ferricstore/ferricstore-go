@@ -1,4 +1,4 @@
-//go:build integration && !compatibility_floor
+//go:build integration
 
 package ferricstore
 

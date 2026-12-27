@@ -74,8 +74,8 @@ Three rules save most of the errors:
   the query. The names in the map have no `@`.
 - **`run_id` comes back as `id`** in the records, and texts come back as `[]byte`.
 
-On FerricStore an index answers, and may miss a write of the last moment.
-`ferricstore2` reads the records themselves. `answer.Quality` says which it was.
+`ferricstore2` reads the records themselves, and `answer.Quality` reports the
+query execution quality.
 
 ## The four kinds
 
@@ -252,8 +252,7 @@ if cost.Actual != nil {
 }
 ```
 
-`FlowQueryIndexes` is for administrators of a FerricStore server: which indexes there are,
-and whether one is still being built after an upgrade.
+`FlowQueryIndexes` inspects the query index catalog on the server.
 
 ## Short forms
 
@@ -273,4 +272,4 @@ for _, order := range stuck {
 }
 ```
 
-`TelemetryFlowQuery` is something else, deprecated, and does not run on `ferricstore2`.
+`TelemetryFlowQuery` is a deprecated legacy wrapper and is not supported by `ferricstore2`.

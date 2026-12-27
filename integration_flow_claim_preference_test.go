@@ -10,21 +10,14 @@ import (
 	"time"
 )
 
-// requireClaimPreference skips the test on servers older than ferricstore2
-// 0.2.12. They refuse the option; none may claim without it.
+// requireClaimPreference verifies that ferricstore2 accepts prefer_partitions.
 func requireClaimPreference(t *testing.T, ctx context.Context, client *Client) {
 	t.Helper()
-	_, err := client.ClaimJobs(ctx, ClaimDueOptions{
+	if _, err := client.ClaimJobs(ctx, ClaimDueOptions{
 		Type: "go-none-" + integrationSuffix("prefer"), Worker: "w", PartitionKey: "ANY", PreferPartitions: []string{"p"},
-	})
-	if err == nil {
-		return
+	}); err != nil {
+		t.Fatal(err)
 	}
-	if text := strings.ToLower(err.Error()); strings.Contains(text, "prefer_partitions") ||
-		integrationUsesHTTP() && strings.Contains(text, "syntax error") {
-		t.Skipf("the server cannot prefer partitions: %v", err)
-	}
-	t.Fatal(err)
 }
 
 // createInPartitions creates one Flow in each partition, each due after the

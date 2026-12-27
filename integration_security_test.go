@@ -15,7 +15,7 @@ import (
 
 func TestIntegrationSecurityBootstrap(t *testing.T) {
 	if os.Getenv("FERRICSTORE_SECURITY_BOOTSTRAP") != "1" {
-		t.Skip("security bootstrap is run by scripts/integration-security-docker.sh")
+		t.Skip("security bootstrap is run by scripts/integration-security.sh")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -33,8 +33,8 @@ func TestIntegrationSecurityBootstrap(t *testing.T) {
 		t.Fatalf("authenticate after default-user bootstrap (SETUSER error %v): %v", setAdminErr, err)
 	}
 	if err := client.ACLSetUser(ctx, securityReaderUser(t),
-		"on", ">"+securityReaderPassword(t), "-@all", "+PING", "+GET", "+SET",
-		"+SHARDS", "+SUBSCRIBE_EVENTS", "+FLOW.QUERY", "+FLOW.QUERY.EXPLAIN",
+		"on", ">"+securityReaderPassword(t), "-@all", "+PING",
+		"+SHARDS", "+FLOW.GET", "+FLOW.QUERY", "+FLOW.QUERY.EXPLAIN",
 		"~secure:allowed:*"); err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestIntegrationSecurityBootstrap(t *testing.T) {
 
 func TestIntegrationSecurityReady(t *testing.T) {
 	if os.Getenv("FERRICSTORE_SECURITY_READY") != "1" {
-		t.Skip("security readiness is run by scripts/integration-security-docker.sh")
+		t.Skip("security readiness is run by scripts/integration-security.sh")
 	}
 	client := securityClient(t, "default", securityAdminPassword(t), securityTLSConfig(t, true, "localhost"))
 	defer client.Close()
@@ -76,39 +76,42 @@ func TestIntegrationSecurityAuthenticationAndACL(t *testing.T) {
 	if pong, err := admin.Ping(ctx); err != nil || pong != "PONG" {
 		t.Fatalf("admin authenticated PING = %q, %v", pong, err)
 	}
-	if err := admin.KV().Set(ctx, "secure:allowed:seed", "allowed"); err != nil {
+
+	suffix := integrationSuffix("acl")
+	allowedID := "secure:allowed:flow:" + suffix
+	allowedPartition := "secure:allowed:query:partition:" + suffix
+	deniedID := "secure:denied:flow:" + suffix
+	deniedPartition := "secure:denied:query:partition:" + suffix
+	queryType := "go-sdk-security-query"
+	if _, err := admin.Create(ctx, CreateOptions{
+		ID: allowedID, Type: queryType, State: "ready", PartitionKey: allowedPartition,
+		NowMS: time.Now().UnixMilli(), Idempotent: Bool(true),
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := admin.KV().Set(ctx, "secure:denied:seed", "denied"); err != nil {
+	if _, err := admin.Create(ctx, CreateOptions{
+		ID: deniedID, Type: queryType, State: "ready", PartitionKey: deniedPartition,
+		NowMS: time.Now().UnixMilli(), Idempotent: Bool(true),
+	}); err != nil {
 		t.Fatal(err)
 	}
 
 	reader := securityClient(t, securityReaderUser(t), securityReaderPassword(t), securityTLSConfig(t, true, "localhost"))
 	defer reader.Close()
-	if value, err := reader.KV().Get(ctx, "secure:allowed:seed"); err != nil || asString(value) != "allowed" {
-		t.Fatalf("reader allowed GET = %#v, %v", value, err)
+	if record, err := reader.Get(ctx, allowedID, allowedPartition, nil); err != nil || record == nil || record.ID != allowedID {
+		t.Fatalf("reader allowed FLOW.GET = %#v, %v", record, err)
 	}
-	if err := reader.KV().Set(ctx, "secure:allowed:write", "reader"); err != nil {
-		t.Fatalf("reader allowed SET: %v", err)
+	if _, err := reader.Get(ctx, deniedID, deniedPartition, nil); err == nil {
+		t.Fatal("reader accessed a Flow outside its ACL key pattern")
 	}
-	if _, err := reader.KV().Get(ctx, "secure:denied:seed"); err == nil {
-		t.Fatal("reader accessed a key outside its ACL pattern")
-	}
-	if _, err := reader.Delete(ctx, "secure:allowed:write"); err == nil {
-		t.Fatal("reader executed a command outside its ACL command set")
+	if _, err := reader.Create(ctx, CreateOptions{
+		ID: "secure:allowed:write:" + suffix, Type: queryType, State: "ready", PartitionKey: allowedPartition,
+	}); err == nil {
+		t.Fatal("reader executed FLOW.CREATE outside its ACL command set")
 	}
 
-	queryID := "secure:allowed:query:" + integrationSuffix("acl")
-	queryPartition := "secure:allowed:query:partition"
-	queryType := "go-sdk-security-query"
-	if _, err := admin.Create(ctx, CreateOptions{
-		ID: queryID, Type: queryType, State: "ready", PartitionKey: queryPartition,
-		NowMS: time.Now().UnixMilli(), Idempotent: Bool(true),
-	}); err != nil {
-		t.Fatal(err)
-	}
 	query := "FROM runs WHERE partition_key = @partition AND type = @type AND state = @state ORDER BY updated_at_ms ASC LIMIT 10 RETURN RECORDS"
-	params := map[string]any{"partition": queryPartition, "type": queryType, "state": "ready"}
+	params := map[string]any{"partition": allowedPartition, "type": queryType, "state": "ready"}
 	waitForFlowQueryResult(t, ctx, func() (*FlowQueryResult, error) {
 		return reader.FlowQuery(ctx, query, params)
 	}, func(result *FlowQueryResult) bool {
@@ -118,7 +121,7 @@ func TestIntegrationSecurityAuthenticationAndACL(t *testing.T) {
 		t.Fatalf("reader allowed EXPLAIN = %#v, %v", explain, err)
 	}
 
-	deniedParams := map[string]any{"partition": "secure:denied:query:partition", "type": queryType, "state": "ready"}
+	deniedParams := map[string]any{"partition": deniedPartition, "type": queryType, "state": "ready"}
 	if _, err := reader.FlowQuery(ctx, query, deniedParams); err == nil {
 		t.Fatal("reader queried a partition outside its ACL key pattern")
 	}
@@ -204,7 +207,7 @@ func securityTLSConfig(t *testing.T, includeClientCertificate bool, serverName s
 func requireSecurityIntegration(t *testing.T) {
 	t.Helper()
 	if os.Getenv("FERRICSTORE_SECURITY_TEST") != "1" {
-		t.Skip("security integration is run by scripts/integration-security-docker.sh")
+		t.Skip("security integration is run by scripts/integration-security.sh")
 	}
 }
 

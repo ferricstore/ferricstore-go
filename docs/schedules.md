@@ -154,9 +154,9 @@ if err := client.ScheduleDelete(ctx, "daily-report", ferricstore.ScheduleStatusO
   there is none.
 
 `ScheduleFireDue` runs everything that is due in one pass. The server does that by
-itself. You need the call in tests, or when the server's scheduler was switched off,
-as in this repository's `docker-compose.yml`. `Errors` in its answer are schedules
-that could not make their Flow; `ClaimError` says that the pass stopped early.
+itself, so you normally call it only in tests with `--client-clock true`. `Errors`
+in its answer are schedules that could not make their Flow; `ClaimError` says that
+the pass stopped early.
 
 ## Next
 

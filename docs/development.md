@@ -1,8 +1,8 @@
 # Developing the SDK
 
 For people who change the SDK itself: the toolchain, the checks a change has to
-pass, and the tests against real servers. The rules for a change are in
-[CONTRIBUTING.md](../CONTRIBUTING.md), and the steps of a release in
+pass, and the tests against real `ferricstore2` nodes. The rules for a change are
+in [CONTRIBUTING.md](../CONTRIBUTING.md), and the steps of a release in
 [RELEASE.md](../RELEASE.md). [How the SDK is designed](design.md) says why it is
 built the way it is.
 
@@ -20,12 +20,13 @@ mise exec -- go test ./...
 ## A server to try things on
 
 ```bash
-docker compose up -d ferricstore
+"$(./scripts/ensure-ferricstore2.sh)" --data-dir ./flows --host 127.0.0.1 --port 6388 --protected-mode false
 ```
 
-It listens on `127.0.0.1:6388` and runs FerricStore 0.12.19, the version the SDK is
-tested with. Set `FERRICSTORE_IMAGE=quay.io/ferricstore/ferricstore:<version>` for
-another one. Then run a program from [examples](../examples):
+`scripts/ensure-ferricstore2.sh` uses `FERRICSTORE_BINARY` if set, or downloads
+and SHA-256 verifies the pinned Rust `ferricstore2` `v0.2.15` binary into your
+cache directory. It listens on `127.0.0.1:6388`. Then run a program from
+[examples](../examples):
 
 ```bash
 mise exec -- go run ./examples/durable_queue
@@ -33,7 +34,6 @@ mise exec -- go run ./examples/state_workflow
 mise exec -- go run ./examples/fanout
 mise exec -- go run ./examples/signals
 mise exec -- go run ./examples/value_refs
-mise exec -- go run ./examples/kv_store
 mise exec -- go run ./examples/large_payloads
 ```
 
@@ -43,39 +43,43 @@ mise exec -- go run ./examples/large_payloads
 ./scripts/api-compat.sh
 ./scripts/fuzz-smoke.sh
 ./scripts/stress.sh
-./scripts/integration-docker.sh
-./scripts/integration-security-docker.sh
-./scripts/integration-cluster-docker.sh
+./scripts/integration.sh
+./scripts/integration-security.sh
+./scripts/integration-cluster.sh
+./scripts/integration-http-tls.sh
 ```
 
 - `api-compat.sh` compares the exported API with the release named in
   `.api-baseline`. A removal or an incompatible signature fails it.
-- `integration-docker.sh` runs every command the SDK knows against a server. The
-  security suite covers protected mode, users, TLS and client certificates. The
-  cluster suite starts three nodes, and tests routing and the loss of a leader.
+- `integration.sh` starts `ferricstore2` `v0.2.15` natively and runs the full
+  workflow command surface with `FERRICSTORE_STRICT_COMMAND_COVERAGE=1`.
+- `integration-security.sh` covers protected mode, ACL persistence and key/command
+  enforcement, TLS, and mTLS.
+- `integration-cluster.sh` starts a 3-node static `ferricstore2` cluster and
+  tests topology routing, quorum writes with a paused follower, and leader
+  failover.
 
-For a server image that should support every current command, have a missing one fail
-the run:
+To test against a locally built `ferricstore2` binary:
 
 ```bash
-FERRICSTORE_STRICT_COMMAND_COVERAGE=1 FERRICSTORE_IMAGE=quay.io/ferricstore/ferricstore:<version> ./scripts/integration-docker.sh
+FERRICSTORE_BINARY=/path/to/ferricstore2 ./scripts/integration.sh
 ```
 
 ### Over HTTP
 
-The same tests, as far as they do not need a lasting connection, run over HTTPS
-against a server with users:
+The same workflow tests, as far as they do not need a lasting connection, run
+over TLS HTTP/1.1 against `ferricstore2` with ACL users:
 
 ```bash
-FERRICSTORE_IMAGE=quay.io/ferricstore/ferricstore:0.12.19@sha256:91364b8a9f1e20fc530154068c9a0dedbf11b2d134b92692b258feeb784eff7d \
-  ./scripts/integration-http-tls.sh
+./scripts/integration-http-tls.sh
 ```
 
-The script makes a certificate authority for the test, and checks that a request
-without a password and a forbidden `SET` of a restricted user are refused. It tells
-the SDK about the server with `FERRICSTORE_USERNAME`, `FERRICSTORE_PASSWORD` and
-`FERRICSTORE_CA_FILE`. Transactions, subscriptions and reconnecting are tested over
-the native protocol only.
+The script makes a certificate authority for the test, bootstraps ACL users over
+HTTPS, and checks that a request without a password and a forbidden `FLOW.CREATE`
+of a restricted user are refused with `401` and `noperm`. It tells the SDK about
+the server with `FERRICSTORE_USERNAME`, `FERRICSTORE_PASSWORD` and
+`FERRICSTORE_CA_FILE`. Push subscriptions and native socket reconnects are tested
+over the native protocol only.
 
 ## Documentation
 

@@ -15,13 +15,7 @@ until when, what failed and when to try again, and the whole history of it.
 
 ## A worker in one minute
 
-Start a server, on `127.0.0.1:6388`:
-
-```bash
-docker compose up -d ferricstore  # from a checkout of this repository
-```
-
-Or, without Docker, `ferricstore2`, which has Flows but no key-value side:
+Start `ferricstore2` (`v0.2.15`), on `127.0.0.1:6388`:
 
 ```bash
 VERSION=0.2.15 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
@@ -98,7 +92,6 @@ service.
 | to stay within a budget, protect a slow service, ask a person first | [Budgets, limits, circuits, approvals and effects](docs/governance.md) |
 | jobs the moment they are due | [Push subscriptions](docs/push.md) |
 | to list and count Flows, or see what happened to one | [Queries](docs/queries.md), [History](docs/history.md) |
-| a cache, a counter, a leaderboard, a lock, messages | [Key-value stores](docs/stores.md) |
 | TLS, passwords, HTTP, a cluster | [Connections and configuration](docs/configuration.md) |
 | no server at all, for a desktop program | [An embedded node](docs/embedded.md) |
 | to run it for real | [Production](docs/production.md), [Troubleshooting](docs/troubleshooting.md) |
@@ -106,19 +99,17 @@ service.
 New to it? Read [Concepts](docs/concepts.md) first: it explains Flow, state,
 partition and lease in ten minutes.
 
-## Which server
+## Server
 
-The SDK talks to two servers. **FerricStore** has Flows and key-value stores.
-**ferricstore2** has only Flows; it is one small binary, can hand work back when a
-worker shuts down, can push jobs, and can run as a child process of your program.
-Code that uses Flows runs on both.
-
-Go SDK 0.22.0 requires FerricStore 0.11.4 or newer, or any `ferricstore2`. Some
-features need a newer one: see [Versions](docs/configuration.md#versions).
+Go SDK 0.22.0 targets `ferricstore2` v0.2.15, the Rust workflow server. It ships
+as one binary with Flows, durable steps, children, signals, schedules,
+governance, FQL queries, forks, release/drain, preferred partitions, push
+subscriptions, and embedded child-process execution. See
+[Versions](docs/configuration.md#versions).
 
 ## Examples
 
-Whole programs to read and to run, against a server on `127.0.0.1:6388`:
+Whole programs to read and to run, against `ferricstore2` on `127.0.0.1:6388`:
 
 - [durable_queue](examples/durable_queue/main.go): a queue and its worker
 - [state_workflow](examples/state_workflow/main.go): an order of several steps
@@ -126,7 +117,6 @@ Whole programs to read and to run, against a server on `127.0.0.1:6388`:
 - [signals](examples/signals/main.go): a workflow that waits for the outside
 - [value_refs](examples/value_refs/main.go): values that several Flows share
 - [large_payloads](examples/large_payloads/main.go): many megabytes
-- [kv_store](examples/kv_store/main.go): the key-value side
 
 The [API reference](https://pkg.go.dev/github.com/ferricstore/ferricstore-go#pkg-examples)
 has a short example for every function and every set of options.
