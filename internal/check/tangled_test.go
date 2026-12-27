@@ -58,6 +58,21 @@ _, _ = http.DefaultClient.Do(call)
 	}
 }
 
+func TestHelpersThatNeverEndAreReadQuickly(t *testing.T) {
+	var code strings.Builder
+	for from := range 24 {
+		fmt.Fprintf(&code, "func f%d(w W) (Outcome, error) {\n", from)
+		for to := range 23 {
+			fmt.Fprintf(&code, "if w.ID() == \"%d\" {\nreturn f%d(w)\n}\n", to, (from+to+1)%24)
+		}
+		fmt.Fprintf(&code, "return f%d(w)\n}\n", (from+1)%24)
+	}
+	quickly(t, code.String()+`
+func main() {
+	flows.Workflow("order", "charge").State("charge", func(_ context.Context, w W) (Outcome, error) { return f0(w) })
+}`).finds().notChecked(1)
+}
+
 func TestNamesThatHelpersMakeOfEachOtherAreReadQuickly(t *testing.T) {
 	var code strings.Builder
 	for from := range 12 {

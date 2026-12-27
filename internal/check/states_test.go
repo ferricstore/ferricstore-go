@@ -452,6 +452,45 @@ func main() {
 }`).finds().goes(map[string]string{"think": "act", "act": "completed"}).notChecked(0)
 }
 
+func TestAnObjectThatHandsItsWorkToAnotherIsNoLoop(t *testing.T) {
+	// The type of the other one is not in the project, so the only one there is it
+	// itself.
+	const shops = `
+type shop interface {
+	pay(ctx context.Context, w W) (Outcome, error)
+	total(w W) int
+}
+type logged struct{ shop }
+func (l *logged) pay(ctx context.Context, w W) (Outcome, error) { return l.shop.pay(ctx, w) }
+func (l *logged) total(w W) int { return l.shop.total(w) }
+var bank shop
+`
+	checkCode(t, single("return bank.pay(ctx, w)", state("ship", done))+shops).finds().notChecked(1)
+	checkAgain(t, single("_ = bank.total(w)\nreturn ferricstore.TransitionTo(\"ship\", nil), nil", state("ship", done))+shops).
+		finds().goes(map[string]string{"think": "ship", "ship": "completed"}).notChecked(0)
+}
+
+func TestFunctionsThatCallEachOtherLeaveNothingUnread(t *testing.T) {
+	const functions = `
+func first(w W) (Outcome, error) {
+	if w.Payload() == nil { return ferricstore.TransitionTo("ship", nil), nil }
+	return second(w)
+}
+func second(w W) (Outcome, error) { return first(w) }
+func longer(w W, text string) (Outcome, error) {
+	if w.Payload() == nil { return ferricstore.TransitionTo("ship", nil), nil }
+	return longer(w, text + "x")
+}`
+	for _, body := range []string{
+		"return first(w)", "return second(w)", "second(w)\nreturn first(w)", `return longer(w, "a")`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			checkCode(t, single(body, state("ship", done))+functions).
+				goes(map[string]string{"think": "ship", "ship": "completed"}).notChecked(0)
+		})
+	}
+}
+
 func TestFunctionsThatAreToldWhereToGo(t *testing.T) {
 	checkCode(t, single(`return move(w, "act", "stop")`, state("act", `return move(w, "think", "stopp")`), state("stop", done))+`
 func move(w W, to string, otherwise string) (Outcome, error) {

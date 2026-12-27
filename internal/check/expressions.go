@@ -417,8 +417,8 @@ func (r *reader) own(run function, node *ast.CallExpr, here *point, frame *frame
 		if slices.Contains(r.active, key) || len(r.active) > maxCalls {
 			return []result{{point: here}} // It calls itself.
 		}
-		r.active = append(r.active, key)
-		defer func() { r.active = r.active[:len(r.active)-1] }()
+		r.active, r.around = append(r.active, key), append(r.around, literal)
+		defer func() { r.active, r.around = r.active[:len(r.active)-1], r.around[:len(r.around)-1] }()
 		inner := *frame
 		inner.scope, inner.way, inner.kind, inner.returns, inner.jumps = run.scope, by, literal.Type, nil, nil
 		r.follow(literal.Body, here, &inner)
@@ -427,16 +427,7 @@ func (r *reader) own(run function, node *ast.CallExpr, here *point, frame *frame
 	for _, end := range r.function(run, here, by) {
 		ends = append(ends, result{&point{end.point.states, here.held, nil}, end.outcomes, end.mistake})
 	}
-	if ends == nil && !r.follows(run, here, by) {
-		return nil // It never comes back.
-	}
 	return distinct(ends)
-}
-
-// follows is true when a function is being followed already: it calls itself.
-func (r *reader) follows(run function, here *point, by way) bool {
-	_, isKnown := r.known[r.key(run, newPoint(here.states), by)]
-	return !isKnown
 }
 
 func (r *reader) isIn(node, root ast.Node) bool {

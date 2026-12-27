@@ -130,7 +130,7 @@ func readHandlers(p *program, flow *workflow, guards *guards) *reading {
 			found.unread = append(found.unread, at{state, handler.place})
 			continue
 		}
-		reader := &reader{program: p, reading: found, guards: guards, known: map[string][]result{}}
+		reader := &reader{program: p, reading: found, guards: guards, known: map[string][]result{}, comesBack: map[string]bool{}}
 		for _, result := range reader.function(*handler.run, newPoint([]string{state}), way{}) {
 			for _, from := range result.point.states {
 				for _, outcome := range result.outcomes {
@@ -243,6 +243,10 @@ type reader struct {
 	active  []string
 	// around are the functions that are being followed.
 	around []ast.Node
+	// comesBack has the active functions that something in them comes back to.
+	comesBack map[string]bool
+	// open are the functions without an end that wait for one of those.
+	open []string
 	// followed counts the functions of this handler.
 	followed int
 	known    map[string][]result
@@ -321,42 +325,76 @@ func (r *reader) function(run function, start *point, by way) []result {
 	if found, ok := r.known[key]; ok {
 		return found
 	}
-	if slices.Contains(r.active, key) {
+	if begin := r.begin(key); begin != "" {
+		r.comesBack[begin] = true
 		return nil // It calls itself: that adds nothing new.
 	}
 	if len(r.active) == 0 {
 		r.followed = 0
 	}
 	r.followed++
-	if len(r.active) > maxCalls && r.goesAround() {
-		return nil
-	}
 	if len(r.active) > maxCalls || r.followed > maxFunctions {
-		return r.tooDeep(run, begin)
+		return r.unread(run, begin, r.around[0])
 	}
 	r.active, r.around = append(r.active, key), append(r.around, run.node)
 	frame := &frame{scope: run.scope, root: run.node, way: by, kind: run.kind()}
 	r.follow(run.body(), begin, frame)
 	r.active, r.around = r.active[:len(r.active)-1], r.around[:len(r.around)-1]
-	r.known[key] = distinct(frame.returns)
+	r.known[key] = r.settled(key, distinct(frame.returns), run, begin)
 	return r.known[key]
 }
 
-// goesAround is true when a function calls itself with another text each time.
-func (r *reader) goesAround() bool {
-	times := map[ast.Node]int{}
-	for _, node := range r.around {
-		times[node]++
+// settled is what a function returns, when it may be one that has no end.
+func (r *reader) settled(key string, found []result, run function, begin *point) []result {
+	isAround := r.comesBack[key]
+	delete(r.comesBack, key)
+	if len(r.comesBack) > 0 {
+		// It comes back to a function around it, and only that one can tell. Until
+		// then it is known to have no end, so that it is followed once.
+		if len(found) == 0 {
+			r.open = append(r.open, key)
+		}
+		return found
 	}
-	return slices.Max(slices.Collect(maps.Values(times))) > 2
+	for _, each := range r.open {
+		delete(r.known, each)
+	}
+	r.open = nil
+	if len(found) == 0 && isAround {
+		// No code runs in a circle for ever: there is another function, which is not
+		// in the project.
+		return r.unread(run, begin, run.node)
+	}
+	return found
 }
 
-// tooDeep is what is known of a function that is not followed any more.
-func (r *reader) tooDeep(run function, here *point) []result {
+// begin returns the call that a function comes back to: one that is the same, or
+// the first one when it gives itself another text each time.
+func (r *reader) begin(key string) string {
+	if slices.Contains(r.active, key) {
+		return key
+	}
+	if len(r.active) > maxCalls {
+		times := map[ast.Node]int{}
+		for _, node := range r.around {
+			times[node]++
+		}
+		for place, node := range r.around {
+			if times[node] > 2 {
+				return r.active[place]
+			}
+		}
+	}
+	return ""
+}
+
+// unread is what is known of a function that is not followed. node is the place
+// to tell: one place for all that is too deep, so that it is no new way each time.
+func (r *reader) unread(run function, here *point, node ast.Node) []result {
 	if results := run.kind().Results; results != nil {
 		for _, field := range results.List {
 			if outcomeType(r.info.TypeOf(field.Type)) {
-				return []result{{point: here, outcomes: []*outcome{r.outcome(outcome{kind: unread, node: run.node})}}}
+				return []result{{point: here, outcomes: []*outcome{r.outcome(outcome{kind: unread, node: node})}}}
 			}
 		}
 	}
@@ -431,7 +469,7 @@ func (r *reader) key(run function, start *point, by way) string {
 					fmt.Fprintf(&key, "f%d", found.node.Pos())
 				}
 			default:
-				fmt.Fprintf(&key, "e%d", given.expr.Pos())
+				fmt.Fprintf(&key, "e%d", r.origin(given))
 			}
 		}
 	}

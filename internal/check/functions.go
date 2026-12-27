@@ -2,6 +2,7 @@ package check
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
 )
 
@@ -153,4 +154,24 @@ func (p *program) implementation(method *types.Func) *types.Func {
 		}
 	}
 	return only
+}
+
+// origin tells values apart by where they come from: it goes from a parameter to
+// what the first caller gave.
+func (p *program) origin(given value) token.Pos {
+	for range maxDepth {
+		name, ok := ast.Unparen(given.expr).(*ast.Ident)
+		if !ok {
+			break
+		}
+		object := p.info.ObjectOf(name)
+		if bound, ok := given.scope.lookup(object); ok && bound.expr != nil {
+			given = bound
+		} else if object != nil {
+			return object.Pos()
+		} else {
+			break
+		}
+	}
+	return given.expr.Pos()
 }
