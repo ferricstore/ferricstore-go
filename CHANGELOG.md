@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- Add `ferricstore-check`, a command that finds mistakes in workflow code before it runs:
+  a state without a handler, a loop without an end, an outcome that is not returned, a
+  handler that returns `nil, nil`. It also points at work that a second run of a handler
+  would do twice: calls without an idempotency key, keys that change with each run, and
+  SQL such as `x = x + 1`. It reads the code only, and needs no server:
+  `go run github.com/ferricstore/ferricstore-go/cmd/ferricstore-check ./...`. See
+  [Check a workflow](docs/check.md).
+- Correct what `WorkflowHandler` says about a handler that returns `nil` without an error:
+  the worker fails the Flow for good and goes on. It does not stop.
+- Fix the fan-out example. It gave a failed part the state `failed`, where only the server
+  puts a Flow, so its handler for that never ran.
 - Fix `TransitionMany` without a `LeaseToken` over the native protocol (`0x0211`):
   omit `lease_token` from the native item map instead of sending a literal `"-"`.
 - Fix `SetPolicy` over HTTP and native: send `FLOW.POLICY.SET` as a structured

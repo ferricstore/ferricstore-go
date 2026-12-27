@@ -76,6 +76,7 @@ out where it was.
 | `WaitForChildren(...)` | waits until its [children](children.md) are done |
 | `ReleaseWith("wrong region")` | goes back untouched, with no try used up (`ferricstore2` 0.2.11 or newer) |
 | an error, as the second value | as `WorkerOptions.ErrorPolicy` says; a retry unless you set it |
+| `nil, nil` | ends as `failed`: this is a mistake, which [the checker](check.md) finds |
 
 `TransitionTo` has more to set on the value it returns, such as a time before
 which the next step must not start:
@@ -245,6 +246,7 @@ and for changing one safely.
 
 ## Next
 
+[Check a workflow](check.md) ·
 [Children and fan-out](children.md) ·
 [Signals](signals.md) ·
 [History](history.md) ·

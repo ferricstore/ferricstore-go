@@ -87,7 +87,7 @@ func main() {
 
 - It waits in a state that no worker claims. That is right when it waits for a
   [signal](signals.md); else a worker is missing, or the state's name has a typing
-  mistake.
+  mistake. [The checker](check.md) finds such names.
 - It waits for [children](children.md) that have not ended.
 - It is in a [FIFO state](workflows.md#in-order) behind another one of its
   partition that is being retried. The order is the point of it: mend or cancel the

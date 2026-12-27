@@ -3,7 +3,7 @@
 //
 // The report Flow waits in "waiting_for_parts" without holding a lease or a
 // worker. FerricStore moves it to "join" once every part completes, or to
-// "failed" at the first failed part.
+// "parts_failed" at the first failed part.
 package main
 
 import (
@@ -43,7 +43,7 @@ func main() {
 			GroupID:   "parts",
 			WaitState: "waiting_for_parts",
 			Success:   "join",
-			Failure:   "failed",
+			Failure:   "parts_failed",
 		}), nil
 	})
 
@@ -68,7 +68,7 @@ func main() {
 		return ferricstore.CompleteWith(map[string]any{"parts": len(parts.Children), "rows": rows}), nil
 	})
 
-	report.State("failed", func(ctx context.Context, flow ferricstore.WorkflowContext) (ferricstore.Outcome, error) {
+	report.State("parts_failed", func(ctx context.Context, flow ferricstore.WorkflowContext) (ferricstore.Outcome, error) {
 		parts, err := flow.ChildResults(ctx, "parts")
 		if err != nil {
 			return nil, err
@@ -91,7 +91,7 @@ func main() {
 
 	// Production workers are long-running loops, usually in separate services.
 	// This example drives both in one process until the report is terminal.
-	reportWorker := report.Worker("report-worker-1", []string{"split", "join", "failed"}, ferricstore.WorkerOptions{})
+	reportWorker := report.Worker("report-worker-1", []string{"split", "join", "parts_failed"}, ferricstore.WorkerOptions{})
 	partWorker := part.Worker("part-worker-1", []string{"queued"}, ferricstore.WorkerOptions{})
 	for round := 0; round < 100; round++ {
 		record, err := client.Get(ctx, reportID, "", nil)
