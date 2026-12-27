@@ -114,15 +114,13 @@ if err != nil {
 }
 ```
 
-`Rewind` keeps the history and adds to it. Writing down a `Reason` needs FerricStore
-0.11.19 or newer.
+`Rewind` keeps the history and adds to it, including an optional `Reason`.
 
 ## Trying another way
 
 `Fork` makes copies from such a point and leaves the Flow alone: the same conversation from
 the same question with two prompts, five runs of each. The copies go to a lane of their own,
-which only a claim that names the group and the arm sees. Needs FerricStore 0.12.25 or newer,
-or `ferricstore2`.
+which only a claim that names the group and the arm sees.
 
 ```go
 events, err := client.History(ctx, ferricstore.HistoryOptions{ID: "chat-7", ToVersion: ferricstore.Int64(1)})
@@ -165,5 +163,5 @@ A Flow and its history stay for 7 days after its end, and the last 100,000 event
 are kept, unless the server or the type's policy says otherwise. `RetentionTTLMS` on a create
 sets it for one Flow.
 
-`FlowHistory` is something else: a deprecated telemetry call that does not run on
+`FlowHistory` is a deprecated legacy telemetry wrapper and is not supported by
 `ferricstore2`. Use `History`.

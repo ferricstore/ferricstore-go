@@ -6,7 +6,7 @@ claimed for you. Use it for many short jobs, or when a job must start within mil
 most work a [queue worker](queues.md) is simpler: it also reads payloads, retries, and goes on
 after a lost connection.
 
-Needs `ferricstore2` 0.2.2 or newer and a native connection to one node.
+Needs `ferricstore2` (`v0.2.2` or newer) and a native connection to one node.
 
 ```go
 package main
@@ -87,43 +87,5 @@ then says why it ended:
 | `ErrFlowPushClosed` | nothing: you closed it |
 | a `NativeError` | the server ended it, for example because another node leads now. Open a new one |
 
-Over HTTP, on FerricStore, and with a topology client, `OpenPushSubscription` returns
+Over HTTP and with a topology client, `OpenPushSubscription` returns
 `ErrFlowPushUnsupported`.
-
-## Wake events on FerricStore
-
-The FerricStore server cannot push jobs, but it can tell you that there are some. Use the event
-to end a pause early, and then claim as usual: an event is a hint, and may get lost.
-
-```go
-events, err := client.OpenPubSub()
-if err != nil {
-	return err
-}
-defer events.Close()
-_, err = events.SubscribeFlowWake(ctx, ferricstore.FlowWakeSubscriptionOptions{
-	Type: "email", State: "queued", Limit: ferricstore.Int(100),
-})
-if err != nil {
-	return err
-}
-for {
-	waiting, stop := context.WithTimeout(ctx, 30*time.Second)
-	event, err := events.NextEvent(waiting)
-	stop()
-	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
-		return err
-	}
-	if err == nil && event.Name != "FLOW_WAKE" {
-		continue
-	}
-	// Woken, or 30 seconds are over: look for work either way.
-	if _, err := worker.RunOnce(ctx); err != nil {
-		return err
-	}
-}
-```
-
-Use one consumer of shared events for each client, because several would take events from each
-other. The buffer has an end: when your program is too slow, new events are dropped, and
-`client.DroppedEvents()` counts them.

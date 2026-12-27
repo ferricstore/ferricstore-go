@@ -74,7 +74,7 @@ out where it was.
 | `RetryWith("carrier did not answer")` | comes back to this state after a wait. Give a text or a map, not an `error` value |
 | `FailWith("address does not exist")` | ends as `failed`, with no more tries |
 | `WaitForChildren(...)` | waits until its [children](children.md) are done |
-| `ReleaseWith("wrong region")` | goes back untouched, with no try used up (`ferricstore2` 0.2.11 or newer) |
+| `ReleaseWith("wrong region")` | goes back untouched, with no try used up |
 | an error, as the second value | as `WorkerOptions.ErrorPolicy` says; a retry unless you set it |
 | `nil, nil` | ends as `failed`: this is a mistake, which [the checker](check.md) finds |
 
@@ -208,7 +208,8 @@ _, err = client.Complete(ctx, ferricstore.CompleteOptions{
 
 The server's clock counts. The SDK sends no time of its own with a single command
 or a claim, unless you set `NowMS`, which is for tests. Only the `...Many` calls send
-your machine's time to FerricStore; `ferricstore2` uses its own clock always.
+your machine's time, and `ferricstore2` ignores client timestamps unless started with
+`--client-clock true` for tests.
 
 A deadline that ends a request is a limit to your waiting; it does not prove that
 the change was not made. The SDK then reports `ErrDurableMutationUncertain`, and a

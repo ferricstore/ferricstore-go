@@ -2,91 +2,119 @@ package ferricstore
 
 import (
 	"os"
-	"regexp"
 	"strings"
 	"testing"
 )
 
-const pinnedIntegrationServerVersion = "0.12.19"
+const pinnedFerricStore2Version = "v0.2.15"
 
-func TestIntegrationDockerScriptDefaultsToPinnedFerricStore(t *testing.T) {
-	compose, err := os.ReadFile("docker-compose.yml")
+func TestEnsureFerricStore2ScriptPinsVersionAndChecksums(t *testing.T) {
+	const path = "scripts/ensure-ferricstore2.sh"
+	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	imagePattern := regexp.MustCompile(
-		`quay\.io/ferricstore/ferricstore:` + regexp.QuoteMeta(pinnedIntegrationServerVersion) + `@sha256:[0-9a-f]{64}`,
-	)
-	pinnedImage := imagePattern.FindString(string(compose))
-	if pinnedImage == "" {
-		t.Fatalf("docker-compose.yml should pin an immutable FerricStore %s image", pinnedIntegrationServerVersion)
+	if info.Mode()&0o111 == 0 {
+		t.Fatalf("%s must be executable", path)
 	}
-
-	for _, path := range []string{
-		"scripts/integration-docker.sh",
-		"scripts/integration-security-docker.sh",
-		"scripts/integration-cluster-docker.sh",
-		".github/workflows/test.yml",
-		".github/workflows/release.yml",
-	} {
-		body, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(body), pinnedImage) {
-			t.Fatalf("%s should use the pinned integration image %s", path, pinnedImage)
-		}
-		for _, image := range regexp.MustCompile(
-			`quay\.io/ferricstore/ferricstore:[^@[:space:]]+@sha256:[0-9a-f]{64}`,
-		).FindAllString(string(body), -1) {
-			if image != pinnedImage {
-				t.Fatalf("%s contains stale latest-server image %s, want %s", path, image, pinnedImage)
-			}
-		}
-	}
-}
-
-func TestV010IntegrationCommandCoverageFailsClosed(t *testing.T) {
-	body, err := os.ReadFile("scripts/integration-docker.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(body), "FERRICSTORE_STRICT_COMMAND_COVERAGE=1") {
-		t.Fatal("v0.10 integration must reject skipped command coverage")
-	}
-}
-
-func TestSecurityIntegrationTLSMountPermissions(t *testing.T) {
-	body, err := os.ReadFile("scripts/integration-security-docker.sh")
+	body, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	contents := string(body)
 	for _, required := range []string{
-		`chmod 0755 "$cert_dir"`,
-		`chmod 0600 "$cert_dir/ca-key.pem" "$cert_dir/client-key.pem"`,
-		`chmod 0644 "$cert_dir/ca-cert.pem" "$cert_dir/server-cert.pem" "$cert_dir/server-key.pem" "$cert_dir/client-cert.pem"`,
+		"set -euo pipefail",
+		`version="` + pinnedFerricStore2Version + `"`,
+		"FERRICSTORE_BINARY",
+		"37864f9cf8dec43e931d04624c9edc54a7e101d4903fa6eb7cfab01432f4b28d",
+		"73c6ad5743bb9d234676bb400e32ca4fb057ee30ae1a4fdafb022389b0da961e",
+		"7caf21a2be2e09e9835d9aafe0f8ec8573987328b1c97f9ad93987b098742f6f",
+		"2576d1b453067dd47c78660c6e69a24f8ba109789d875fabe064433bf86aa061",
+		"SHA-256 mismatch",
+	} {
+		if !strings.Contains(contents, required) {
+			t.Fatalf("%s must contain %q", path, required)
+		}
+	}
+}
+
+func TestIntegrationScriptsUseFerricStore2WithoutDocker(t *testing.T) {
+	if _, err := os.Stat("docker-compose.yml"); !os.IsNotExist(err) {
+		t.Fatal("legacy Elixir docker-compose.yml must be removed")
+	}
+	for _, path := range []string{
+		"scripts/integration.sh",
+		"scripts/integration-security.sh",
+		"scripts/integration-cluster.sh",
+		"scripts/integration-http-tls.sh",
+	} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode()&0o111 == 0 {
+			t.Fatalf("%s must be executable", path)
+		}
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		contents := string(body)
+		for _, required := range []string{
+			"set -euo pipefail",
+			"./scripts/ensure-ferricstore2.sh",
+			"tail -n 200",
+		} {
+			if !strings.Contains(contents, required) {
+				t.Fatalf("%s must contain %q", path, required)
+			}
+		}
+		for _, forbidden := range []string{"docker", "quay.io/ferricstore", "ghcr.io/ferricstore"} {
+			if strings.Contains(strings.ToLower(contents), forbidden) {
+				t.Fatalf("%s must not reference legacy %q", path, forbidden)
+			}
+		}
+	}
+}
+
+func TestIntegrationCommandCoverageFailsClosed(t *testing.T) {
+	for _, path := range []string{"scripts/integration.sh", "scripts/integration-http-tls.sh"} {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(body), "FERRICSTORE_STRICT_COMMAND_COVERAGE=1") {
+			t.Fatalf("%s must reject skipped command coverage", path)
+		}
+	}
+}
+
+func TestSecurityIntegrationTLSPermissionsAndRestartOrder(t *testing.T) {
+	body, err := os.ReadFile("scripts/integration-security.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	contents := string(body)
+	for _, required := range []string{
+		`chmod 0700 "$cert_dir"`,
+		`chmod 0600 "$cert_dir/ca-key.pem" "$cert_dir/client-key.pem" "$cert_dir/server-key.pem"`,
+		`chmod 0644 "$cert_dir/ca-cert.pem" "$cert_dir/server-cert.pem" "$cert_dir/client-cert.pem"`,
+		`rm -f "$cert_dir/ca-key.pem"`,
+		"--protected-mode true",
+		"--require-tls true",
+		"--tls-ca-cert-file",
 	} {
 		if !strings.Contains(contents, required) {
 			t.Fatalf("security integration must contain %q", required)
 		}
 	}
 	if strings.Contains(contents, `chmod 0644 "$cert_dir"/*.pem`) {
-		t.Fatal("security integration must not expose CA and client private keys to the server container")
+		t.Fatal("security integration must not make private keys world-readable")
 	}
-}
-
-func TestSecurityIntegrationStopsBootstrapBeforeReusingDurableVolume(t *testing.T) {
-	body, err := os.ReadFile("scripts/integration-security-docker.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	contents := string(body)
-	stop := strings.Index(contents, `docker stop --time 30 "$bootstrap_name"`)
-	remove := strings.Index(contents, `docker rm "$bootstrap_name"`)
-	restart := strings.Index(contents, `--name "$server_name"`)
-	if stop < 0 || remove < 0 || restart < 0 || stop > remove || remove > restart {
-		t.Fatal("security integration must gracefully stop and remove bootstrap before reusing its durable volume")
+	stop := strings.Index(contents, `stop_process "$bootstrap_pid"`)
+	restart := strings.Index(contents, `--require-tls true`)
+	if stop < 0 || restart < 0 || stop > restart {
+		t.Fatal("security integration must gracefully stop bootstrap before reusing its durable data directory")
 	}
 }
 
@@ -96,53 +124,42 @@ func TestSecurityIntegrationGrantsNativeBootstrapAndQueryPermissions(t *testing.
 		t.Fatal(err)
 	}
 	contents := string(body)
-	for _, command := range []string{"SHARDS", "SUBSCRIBE_EVENTS", "FLOW.QUERY", "FLOW.QUERY.EXPLAIN"} {
+	for _, command := range []string{"SHARDS", "FLOW.GET", "FLOW.QUERY", "FLOW.QUERY.EXPLAIN"} {
 		if !strings.Contains(contents, `"+`+command+`"`) {
 			t.Fatalf("query ACL fixture must grant %s", command)
 		}
 	}
 }
 
-func TestDockerComposeDefaultsToSupportedFerricStoreVersion(t *testing.T) {
-	body, err := os.ReadFile("docker-compose.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	contents := string(body)
-	if !strings.Contains(contents, "quay.io/ferricstore/ferricstore:"+pinnedIntegrationServerVersion) {
-		t.Fatal("docker compose should default to the SDK's pinned supported server version")
-	}
-	if strings.Contains(contents, "ferricstore:latest") {
-		t.Fatal("docker compose should not use a mutable latest server image")
-	}
-}
-
-func TestCIUsesVersionedIntegrationRunner(t *testing.T) {
+func TestCIUsesFerricStore2IntegrationRunners(t *testing.T) {
 	body, err := os.ReadFile(".github/workflows/test.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	contents := string(body)
-	if !strings.Contains(contents, "./scripts/integration-docker.sh") {
-		t.Fatal("CI should use the version-pinned integration runner")
+	for _, required := range []string{
+		"./scripts/integration.sh",
+		"./scripts/integration-security.sh",
+		"./scripts/integration-cluster.sh",
+		"./scripts/integration-http-tls.sh",
+		"./scripts/fuzz-smoke.sh",
+		"./scripts/stress.sh",
+		"./scripts/api-compat.sh",
+	} {
+		if !strings.Contains(contents, required) {
+			t.Fatalf("CI must enforce %q", required)
+		}
 	}
-	if !strings.Contains(contents, "./scripts/integration-security-docker.sh") {
-		t.Fatal("CI should enforce protected-mode, ACL, TLS, and mTLS integration")
-	}
-	if !strings.Contains(contents, "./scripts/integration-cluster-docker.sh") {
-		t.Fatal("CI should enforce real multi-node routing and failover integration")
-	}
-	if !strings.Contains(contents, "./scripts/fuzz-smoke.sh") {
-		t.Fatal("CI should enforce the protocol and URL fuzz smoke suite")
-	}
-	if !strings.Contains(contents, "./scripts/stress.sh") {
-		t.Fatal("CI should enforce repeated race stress and performance checks")
-	}
-	if !strings.Contains(contents, "./scripts/api-compat.sh") {
-		t.Fatal("CI should reject exported API breaks against the last release")
-	}
-	if strings.Contains(contents, "docker compose up") {
-		t.Fatal("CI should not bypass the version-pinned integration runner")
+	for _, forbidden := range []string{
+		"docker compose",
+		"quay.io/ferricstore",
+		"ghcr.io/ferricstore",
+		"compatibility_floor",
+		"integration-docker.sh",
+	} {
+		if strings.Contains(contents, forbidden) {
+			t.Fatalf("CI must not reference legacy %q", forbidden)
+		}
 	}
 }
 
@@ -177,13 +194,19 @@ func TestReleaseWorkflowCannotBypassProductionGates(t *testing.T) {
 		"./scripts/api-compat.sh",
 		"./scripts/fuzz-smoke.sh",
 		"./scripts/stress.sh",
-		"./scripts/integration-docker.sh",
-		"./scripts/integration-security-docker.sh",
-		"./scripts/integration-cluster-docker.sh",
+		"./scripts/integration.sh",
+		"./scripts/integration-security.sh",
+		"./scripts/integration-cluster.sh",
+		"./scripts/integration-http-tls.sh",
 		"govulncheck ./...",
 	} {
 		if !strings.Contains(contents, required) {
 			t.Fatalf("release workflow must enforce %q", required)
+		}
+	}
+	for _, forbidden := range []string{"quay.io/ferricstore", "ghcr.io/ferricstore", "integration-docker.sh"} {
+		if strings.Contains(contents, forbidden) {
+			t.Fatalf("release workflow must not reference legacy %q", forbidden)
 		}
 	}
 	if !strings.Contains(contents, "needs:") {
@@ -263,9 +286,10 @@ func TestProjectDocsDescribeProductionGates(t *testing.T) {
 			"./scripts/api-compat.sh",
 			"./scripts/fuzz-smoke.sh",
 			"./scripts/stress.sh",
-			"./scripts/integration-docker.sh",
-			"./scripts/integration-security-docker.sh",
-			"./scripts/integration-cluster-docker.sh",
+			"./scripts/integration.sh",
+			"./scripts/integration-security.sh",
+			"./scripts/integration-cluster.sh",
+			"./scripts/integration-http-tls.sh",
 		} {
 			if !strings.Contains(contents, command) {
 				t.Errorf("%s must document production gate %q", path, command)
@@ -305,15 +329,12 @@ func TestDesignDocsDescribeQueueCompletionBatching(t *testing.T) {
 }
 
 func TestIntegrationFailureLogsAreBounded(t *testing.T) {
-	body, err := os.ReadFile("scripts/integration-security-docker.sh")
+	body, err := os.ReadFile("scripts/integration-security.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
 	contents := string(body)
-	if strings.Contains(contents, `docker logs "$bootstrap_name"`) || strings.Contains(contents, `docker logs "$server_name"`) {
-		t.Fatal("security integration cleanup must bound potentially large container logs")
-	}
-	if strings.Count(contents, "docker logs --tail 200") < 2 {
-		t.Fatal("security integration cleanup should retain the final 200 lines from both containers")
+	if strings.Count(contents, "tail -n 200") < 2 {
+		t.Fatal("security integration cleanup should retain the final 200 lines from both server logs")
 	}
 }

@@ -127,7 +127,8 @@ func integrationUsesHTTP() bool {
 }
 
 func integrationHTTPOptions() []HTTPOption {
-	options := []HTTPOption{WithHTTP2(true)}
+	http2 := !strings.EqualFold(strings.TrimSpace(os.Getenv("FERRICSTORE_HTTP2")), "false")
+	options := []HTTPOption{WithHTTP2(http2)}
 	if password := os.Getenv("FERRICSTORE_PASSWORD"); password != "" {
 		options = append(options, WithHTTPBasicAuth(os.Getenv("FERRICSTORE_USERNAME"), password))
 	}
@@ -329,17 +330,6 @@ func transientIntegrationFlowQueryError(err error) bool {
 		return true
 	default:
 		return false
-	}
-}
-
-func cleanupPrefix(t *testing.T, ctx context.Context, client *Client, prefix string) {
-	t.Helper()
-	keys, err := client.Keys(ctx, prefix+"*")
-	if err != nil || len(keys) == 0 {
-		return
-	}
-	if _, err := client.Delete(ctx, keys...); err != nil {
-		t.Fatalf("cleanup %s: %v", prefix, err)
 	}
 }
 

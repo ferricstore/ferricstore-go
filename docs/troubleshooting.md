@@ -119,7 +119,7 @@ func main() {
 
 | You see | It means | Do |
 |---|---|---|
-| `connection refused` | nothing listens there | start the server; look at the port. FerricStore and `ferricstore2` take 6388, or 6389 with TLS |
+| `connection refused` | nothing listens there | start `ferricstore2`; look at the port. `ferricstore2` takes 6388, or 6389 with TLS |
 | `context deadline exceeded` | the answer took longer than your context or the 30 seconds of the client | give more time, or ask for less. The command may have run |
 | `NOAUTH` or `WRONGPASS` | the server wants a user, or another password | [`WithNativeCredentials`](configuration.md#the-native-connection) |
 | `x509: certificate signed by unknown authority` | the certificate is from your own authority | [give it to the client](configuration.md#tls-with-your-own-authority) |
@@ -129,14 +129,14 @@ func main() {
 
 ## This server cannot do that
 
-`ERR command SET is not supported by this server` means that you talk to
-`ferricstore2`, which has only Flows. [Two servers](concepts.md#two-servers) says
-which one has what.
+`ERR command SET is not supported by this server` means you called a legacy
+key-value command against `ferricstore2`, which is workflow-only
+([The server](concepts.md#the-server)).
 
 `ERR native unsupported opcode`, `ErrFlowPushUnsupported`,
-`ErrClaimPreferenceUnsupported` and `ErrFlowCompleteAndClaimUnsupported` mean the
-opposite: a feature of `ferricstore2`, on a FerricStore server or on an older
-version. See [Versions](configuration.md#versions).
+`ErrClaimPreferenceUnsupported` and `ErrFlowCompleteAndClaimUnsupported` mean
+the feature requires native TCP or a newer `ferricstore2` release. See
+[Versions](configuration.md#versions).
 
 ## Messages of the server
 
@@ -177,7 +177,7 @@ them.
 | `busy`, `BUSY flow shards are overloaded, retry later` | too much is waiting, or memory or disk is nearly full. Nothing ran | the client waits and tries once more. If it goes on: more workers, or more room |
 | `reroute` | this machine does not lead the shard. Nothing ran | connect with [`NewTopologyClientFromURLs`](configuration.md#a-cluster) |
 | `ferricstore native request body exceeds 16777216-byte encoding limit` | one request is larger than 16 MiB. Nothing was sent | smaller batches, or keep the data [somewhere else](values.md#which-place-for-what) |
-| `ERR flow batch item count exceeds maximum 1000`, `ERR flow limit exceeds maximum 1000` | FerricStore takes 1,000 Flows in a batch and in a claim. `ferricstore2` takes 100,000 and 10,000 | split it |
+| `ERR flow batch item count exceeds maximum`, `ERR flow limit exceeds maximum` | `ferricstore2` takes up to 100,000 Flows in a batch and 10,000 in a claim | split it |
 | `ERR reply exceeds the response limit` | the answer is larger than 64 MiB | ask for fewer at a time |
 | `ERR too many blocked FLOW.CLAIM_DUE requests are waiting` | too many workers wait with `BlockMS` | fewer claims with a larger `Limit` |
 | `GOVERNANCE_...` | a budget, a limit, an approval or an effect says no | [Budgets and limits](governance.md) |

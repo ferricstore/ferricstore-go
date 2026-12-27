@@ -94,7 +94,7 @@ Default behavior matches the Python SDK for normal client usage: one native prot
 | `budget_list` | `BudgetList` | Covered |
 | `limit_lease` | `LimitLease` | Covered |
 | `limit_spend` | `LimitSpend` | Covered |
-| `limit_release` | `LimitRelease` | Covered; FerricStore 0.8 exact reservation-ID contract |
+| `limit_release` | `LimitRelease` | Covered; exact reservation-ID contract |
 | `limit_get` | `LimitGet` | Covered |
 | `limit_list` | `LimitList` | Covered |
 
@@ -175,12 +175,11 @@ Default behavior matches the Python SDK for normal client usage: one native prot
 | `capabilities` | `Capabilities` | Covered |
 | namespace management | `EnsureNamespace`, `GetNamespace`, `ListNamespaces`, `DeleteNamespace` | Covered |
 | quota management | `SetQuota`, `GetQuota`, `QuotaUsage` | Covered |
-| safe management telemetry | `ClusterInfo`, `NamespaceUsage`, `TelemetryFlowQuery`, `FlowHistory` | Covered (`TelemetryFlowQuery` and `FlowHistory` are deprecated legacy Elixir-only `FERRICSTORE.TELEMETRY` wrappers; use `FlowQuery` and `History`) |
+| safe management telemetry | `ClusterInfo`, `NamespaceUsage`, `TelemetryFlowQuery`, `FlowHistory` | Deprecated legacy wrappers (not supported by `ferricstore2`; use `FlowQuery` and `History`) |
 | trusted native request context | `RequestContext`, `CommandExecWithContext` | Covered |
 
 ## Current Gaps
 
-- FerricStore JSON document commands are not part of the current server command surface, so the Go SDK intentionally does not expose a `JSON()` store helper.
-- Go autobatching is opt-in through `NewAutoBatchClient` / `AutoBatchExecutor`. The DBOS-style benchmark still defaults to FerricFlow batch commands because that is the current optimized Go workflow throughput path.
-- Go supports compact native pipeline payloads for hot homogeneous KV `SET` and `GET` pipelines. Other pipeline shapes use native AST frames or `COMMAND_EXEC` fallback depending on command support.
-- Integration tests need a live FerricStore server and are kept separate from unit tests.
+- `ferricstore2` (`v0.2.15`) is workflow-only; legacy key-value store helpers remain in the Go package only for Go module API compatibility.
+- Go autobatching is opt-in through `NewAutoBatchClient` / `AutoBatchExecutor`. The DBOS-style benchmark defaults to FerricFlow batch commands because that is the optimized Go workflow throughput path.
+- Integration tests run against the pinned Rust `ferricstore2` (`v0.2.15`) binary and are kept separate from unit tests.

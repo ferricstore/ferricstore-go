@@ -295,8 +295,7 @@ type FlowStatePolicy struct {
 	// MaxRunning is how many Flows of this state may run at once, over all
 	// workers and machines; 0 keeps what the policy has. A claim that would go
 	// over it is refused with a [GovernanceError]. The workers of this package
-	// then take fewer, or wait. Needs FerricStore 0.12.27 or newer, or
-	// ferricstore2.
+	// then take fewer, or wait.
 	MaxRunning int64
 	// RetentionTTLMS is how long a Flow that ended in this state stays
 	// readable, in milliseconds; 0 keeps what the policy has.
@@ -575,8 +574,8 @@ type ClaimDueOptions struct {
 	// IncludeAttributes set to false makes [Client.ClaimJobs] leave the
 	// attributes out, which saves bytes.
 	IncludeAttributes *bool
-	// ForkGroup and ForkArm claim one arm of a fork group (FerricStore
-	// 0.12.25+); set both, and no partition.
+	// ForkGroup and ForkArm claim one arm of a fork group; set both, and no
+	// partition.
 	ForkGroup string
 	// ForkArm is the arm within ForkGroup, such as "prompt-b". Set both or
 	// neither.

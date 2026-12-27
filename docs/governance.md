@@ -114,8 +114,7 @@ _, err := client.SetPolicy(ctx, "video", ferricstore.PolicyOptions{
 The workers of this package need no change: they take fewer Flows when the limit is
 near, and wait when it is reached. In a loop of your own, a claim that asks for more
 than are free is refused as a whole, with a [`GovernanceError`](#refusals) whose reason
-is `GovernanceLimitExhausted`; ask for fewer then. This needs `ferricstore2`, or
-FerricStore 0.12.27 or newer.
+is `GovernanceLimitExhausted`; ask for fewer then.
 
 ### Anything else
 
@@ -172,10 +171,6 @@ if _, err := chargeCard(ctx, "order-1042:charge"); err != nil {
 A circuit you opened keeps the status `open` until somebody calls `CircuitClose`; that
 is why the example looks at the time too. `CircuitOpenWithOptions` stores your rules
 for opening one, so that every worker reads the same ones.
-
-On FerricStore, a type's policy can also have a circuit for one kind of
-[effect](#effects). Failed effects then open it by themselves, and `EffectReserve` is
-refused while it is open.
 
 ## Approvals
 

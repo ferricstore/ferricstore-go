@@ -8,21 +8,22 @@ import (
 
 func TestHTTPIntegrationIsRequiredByCIAndRelease(t *testing.T) {
 	runner := readRepositoryContractFile(t, "scripts/integration-http-tls.sh")
-	assertImmutableFerricStoreImages(t, "scripts/integration-http-tls.sh", runner)
+	assertNoLegacyFerricStoreImages(t, "scripts/integration-http-tls.sh", runner)
 	for _, required := range []string{
-		"FERRICSTORE_HTTP_TLS_ENABLED=true",
+		"./scripts/ensure-ferricstore2.sh",
+		"--http-tls-enabled true",
 		"FERRICSTORE_USERNAME",
 		"FERRICSTORE_PASSWORD",
 		"FERRICSTORE_CA_FILE",
-		"@sha256:",
 		"chmod 700",
 		"chmod 600",
 		`rm -f "$tls_dir/ca.key"`,
-		"source=$tls_dir/server.key,target=/tls/server.key,readonly",
 		"sdk-http-denied",
-		"ACL authorization probe unexpectedly allowed SET",
+		"FLOW.CREATE",
+		"noperm",
 		"unauthenticated HTTP request returned",
-		"go test -tags integration",
+		"FERRICSTORE_STRICT_COMMAND_COVERAGE=1",
+		"run_go_test -tags integration",
 	} {
 		if !strings.Contains(runner, required) {
 			t.Fatalf("HTTP integration runner does not contain %q", required)
@@ -34,12 +35,9 @@ func TestHTTPIntegrationIsRequiredByCIAndRelease(t *testing.T) {
 
 	for _, workflow := range []string{".github/workflows/test.yml", ".github/workflows/release.yml"} {
 		contents := readRepositoryContractFile(t, workflow)
-		assertImmutableFerricStoreImages(t, workflow, contents)
+		assertNoLegacyFerricStoreImages(t, workflow, contents)
 		if !strings.Contains(contents, "./scripts/integration-http-tls.sh") {
 			t.Fatalf("%s does not gate on TLS HTTP integration", workflow)
-		}
-		if !strings.Contains(contents, "@sha256:") {
-			t.Fatalf("%s does not pin the HTTP integration image by digest", workflow)
 		}
 	}
 
@@ -51,11 +49,11 @@ func TestHTTPIntegrationIsRequiredByCIAndRelease(t *testing.T) {
 	}
 }
 
-func assertImmutableFerricStoreImages(t *testing.T, path, contents string) {
+func assertNoLegacyFerricStoreImages(t *testing.T, path, contents string) {
 	t.Helper()
-	for _, line := range strings.Split(contents, "\n") {
-		if strings.Contains(line, "quay.io/ferricstore/ferricstore:") && !strings.Contains(line, "@sha256:") {
-			t.Fatalf("%s contains a mutable FerricStore image reference: %s", path, strings.TrimSpace(line))
+	for _, forbidden := range []string{"quay.io/ferricstore/ferricstore", "ghcr.io/ferricstore/ferricstore"} {
+		if strings.Contains(contents, forbidden) {
+			t.Fatalf("%s contains a legacy FerricStore image reference: %s", path, forbidden)
 		}
 	}
 }

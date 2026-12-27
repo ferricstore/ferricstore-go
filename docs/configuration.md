@@ -153,8 +153,8 @@ if err != nil {
 defer client.Close()
 ```
 
-It needs a server that speaks HTTP: FerricStore 0.11.11 or newer with its HTTP
-gateway, or `ferricstore2` started with `--http-enabled true`.
+It needs `ferricstore2` started with `--http-enabled true` (and
+`--http-tls-enabled true` for HTTPS). `ferricstore2` serves HTTP/1.1.
 
 | Option | Change it when | Default |
 |---|---|---|
@@ -243,19 +243,19 @@ allow calls at the same time and must not use a returned buffer again.
 Each command costs a trip to the server and back. Three ways to share one trip, the
 simplest first:
 
-- Methods for many items: `EnqueueMany`, `CompleteMany`, `MSet` and others.
+- Methods for many items: `EnqueueMany`, `CompleteMany` and others.
 - `Pipeline`, for commands you have together. They run in order, and one that fails
   does not stop the others.
 
 ```go
 answers, err := client.Pipeline(ctx, [][]any{
-	{"INCR", "page:home:views"},
-	{"EXPIRE", "page:home:views", 86_400},
+	{"FLOW.GET", "order-1041", "PARTITION", "tenant-a"},
+	{"FLOW.GET", "order-1042", "PARTITION", "tenant-a"},
 })
 if err != nil {
 	return err
 }
-fmt.Println("views today:", answers[0])
+fmt.Println("read", len(answers), "flows")
 ```
 
 - `NewAutoBatchClient`, for many goroutines that each send one small command. It
@@ -321,16 +321,12 @@ that is already open.
 
 ## Versions
 
-Go SDK 0.22.0 requires FerricStore 0.11.4 or newer, or any `ferricstore2`. Some
-things need more:
+Go SDK 0.22.0 targets `ferricstore2` v0.2.15, which supports the complete
+workflow surface:
 
-| Feature | Server |
+| Feature | Minimum `ferricstore2` |
 |---|---|
-| HTTP | FerricStore 0.11.11, or `ferricstore2` |
-| the reason of a [rewind](retries.md#failed-flows) in the history | FerricStore 0.11.19, or `ferricstore2` |
-| the short form of large `XADD` and `PUBLISH` batches, chosen by itself | FerricStore 0.11.24 |
-| [forks](history.md#trying-another-way) (`Fork`, `ForkGet`, `ForkCancel`) | FerricStore 0.12.25, or `ferricstore2` |
-| state [running limits](governance.md#flows-of-a-type) (`MaxRunning`), and combining `RetentionTTLMS` or `HistoryMaxEvents` with `MaxRunning` or `MaxReleases` | FerricStore 0.12.27, or `ferricstore2` |
-| `CompleteAndClaim` as one command, [push](push.md) | `ferricstore2` 0.2.2 |
-| `Release`, `Drain` | `ferricstore2` 0.2.11 |
-| [preferred partitions](queues.md#taking-some-work-first) | `ferricstore2` 0.2.12 |
+| Flows, schedules, governance, FQL queries, HTTP/1.1, rewind reasons, forks, `MaxRunning` | `v0.2.15` (recommended) |
+| `CompleteAndClaim` as one command, [push](push.md) | `v0.2.2` |
+| `Release`, `Drain` | `v0.2.11` |
+| [preferred partitions](queues.md#taking-some-work-first) | `v0.2.12` |

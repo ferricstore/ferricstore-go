@@ -33,12 +33,6 @@ field is in the [API reference](https://pkg.go.dev/github.com/ferricstore/ferric
 | [Queries](queries.md) | list, count and page through Flows |
 | [History](history.md) | see what happened to one Flow, step by step |
 
-**The key-value side** (needs the FerricStore server)
-
-| Guide | Read it to |
-|---|---|
-| [Key-value stores](stores.md) | cache, count, rank, lock, limit rates, publish messages |
-
 **Running it**
 
 | Guide | Read it to |

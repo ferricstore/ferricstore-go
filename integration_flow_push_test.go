@@ -84,12 +84,19 @@ func TestIntegrationCompleteAndClaim(t *testing.T) {
 			native.mu.Lock()
 			fused := native.advertisesCompactCodecLocked(nativeOpFlowCompleteAndClaim, nativeCodecFlowCompleteAndClaim)
 			native.mu.Unlock()
+			if !fused {
+				t.Fatal("ferricstore2 did not advertise fused FLOW.COMPLETE_AND_CLAIM")
+			}
+			recordIntegrationCommand([]any{"FLOW.COMPLETE_AND_CLAIM"})
 			t.Logf("FLOW.COMPLETE_AND_CLAIM fused: %t", fused)
 		}
 	}
 }
 
 func TestIntegrationPushSubscription(t *testing.T) {
+	if integrationUsesHTTP() {
+		t.Skip("push subscriptions require the native protocol")
+	}
 	ctx, cancel := integrationContext(t)
 	defer cancel()
 	client := integrationDirectClient(JSONCodec{})
@@ -104,9 +111,6 @@ func TestIntegrationPushSubscription(t *testing.T) {
 		InitialCredits: 2,
 		MaxBatch:       2,
 	})
-	if errors.Is(err, ErrFlowPushUnsupported) {
-		t.Skip("server does not advertise flow_push_batch_v1")
-	}
 	if err != nil {
 		t.Fatal(err)
 	}

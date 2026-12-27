@@ -7,7 +7,7 @@ starts it, talks to it with the same SDK, and it stops when your program ends. I
 you need a server for several machines later, you change the address and nothing
 else.
 
-It has [everything about Flows](concepts.md#two-servers), and no key-value stores.
+It has [everything about Flows](concepts.md#the-server).
 
 The Go SDK has no function that starts the node. These forty lines do it:
 

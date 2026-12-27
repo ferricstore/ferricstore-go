@@ -89,39 +89,24 @@ jobs:
       - run: go test ./cmd/dbos-style-benchmark
 
   integration:
-    name: Integration FerricStore ${{ matrix.server-version }}
+    name: Integration ferricstore2 v0.2.15
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - server-version: "0.11.4"
-            image: ghcr.io/ferricstore/ferricstore:0.11.4@sha256:ee49d39e3b15cd6298537a88818647e71bcfc7571921e88bcf3a201311c690fc
-            go-test-tags: "integration,compatibility_floor"
-          - server-version: "0.12.19"
-            image: quay.io/ferricstore/ferricstore:0.12.19@sha256:91364b8a9f1e20fc530154068c9a0dedbf11b2d134b92692b258feeb784eff7d
-            go-test-tags: "integration"
-    env:
-      FERRICSTORE_IMAGE: ${{ matrix.image }}
-      FERRICSTORE_GO_TEST_TAGS: ${{ matrix.go-test-tags }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v6
         with:
           go-version: "1.26.12"
           cache: true
-      - name: Run versioned integration tests
-        run: ./scripts/integration-docker.sh
+      - name: Run native integration tests
+        run: ./scripts/integration.sh
       - name: Run protected-mode, ACL, TLS, and mTLS tests
-        run: ./scripts/integration-security-docker.sh
+        run: ./scripts/integration-security.sh
       - name: Run multi-node routing and failover tests
-        run: ./scripts/integration-cluster-docker.sh
+        run: ./scripts/integration-cluster.sh
 
   http-integration:
-    name: TLS HTTP integration
+    name: TLS HTTP/1.1 integration (ferricstore2 v0.2.15)
     runs-on: ubuntu-latest
-    env:
-      FERRICSTORE_IMAGE: quay.io/ferricstore/ferricstore:0.12.19@sha256:91364b8a9f1e20fc530154068c9a0dedbf11b2d134b92692b258feeb784eff7d
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v6

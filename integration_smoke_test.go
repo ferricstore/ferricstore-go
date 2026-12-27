@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func TestIntegrationKVAndFlowRoundTrip(t *testing.T) {
+func TestIntegrationFlowRoundTrip(t *testing.T) {
 	ctx, cancel := integrationContext(t)
 	defer cancel()
 
@@ -15,27 +15,17 @@ func TestIntegrationKVAndFlowRoundTrip(t *testing.T) {
 	defer client.Close()
 
 	requireString(t, must[string](t)(client.Ping(ctx)), "PONG")
+	rawPing, err := client.CommandExecWithContext(
+		ctx, "PING", &RequestContext{Subject: "go-sdk-smoke", Tenant: "tenant-a"},
+	)
+	if err != nil || asString(rawPing) != "PONG" {
+		t.Fatalf("COMMAND_EXEC PING with request context = %#v, %v", rawPing, err)
+	}
 
 	runID := integrationSuffix("smoke")
-	key := "go-sdk:kv:" + runID
 	id := "go-sdk:flow:" + runID
 	typeName := "go-sdk-integration"
 	partition := id + ":partition"
-	defer cleanupPrefix(t, ctx, client, "go-sdk:kv:"+runID)
-
-	if err := client.KV().Set(ctx, key, map[string]any{"plan": "pro"}); err != nil {
-		t.Fatal(err)
-	}
-	profile, ok := must[any](t)(client.KV().Get(ctx, key)).(map[string]any)
-	if !ok || profile["plan"] != "pro" {
-		t.Fatalf("unexpected profile: %#v", profile)
-	}
-	rawProfile, err := client.CommandExecWithContext(
-		ctx, "GET", &RequestContext{Subject: "go-sdk-smoke", Tenant: "tenant-a"}, key,
-	)
-	if err != nil || len(asString(rawProfile)) == 0 {
-		t.Fatalf("COMMAND_EXEC GET with request context = %#v, %v", rawProfile, err)
-	}
 
 	now := time.Now().UnixMilli()
 	_ = must[*FlowRecord](t)(client.Create(ctx, CreateOptions{

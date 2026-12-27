@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,30 @@ func clusterURLs(t *testing.T) []string {
 func clusterNodes(t *testing.T) []string {
 	t.Helper()
 	return requiredClusterList(t, "FERRICSTORE_CLUSTER_NODES")
+}
+
+func clusterNodePIDs(t *testing.T) map[string]int {
+	t.Helper()
+	raw := strings.TrimSpace(os.Getenv("FERRICSTORE_CLUSTER_NODE_PIDS"))
+	if raw == "" {
+		t.Fatal("FERRICSTORE_CLUSTER_NODE_PIDS is required")
+	}
+	pids := make(map[string]int)
+	for _, entry := range strings.Split(raw, ",") {
+		name, rawPID, ok := strings.Cut(strings.TrimSpace(entry), "=")
+		if !ok || name == "" || rawPID == "" {
+			t.Fatalf("invalid FERRICSTORE_CLUSTER_NODE_PIDS entry %q", entry)
+		}
+		pid, err := strconv.Atoi(rawPID)
+		if err != nil || pid <= 0 {
+			t.Fatalf("invalid PID in FERRICSTORE_CLUSTER_NODE_PIDS entry %q: %v", entry, err)
+		}
+		pids[name] = pid
+	}
+	if len(pids) < 3 {
+		t.Fatalf("FERRICSTORE_CLUSTER_NODE_PIDS requires at least three nodes, got %q", raw)
+	}
+	return pids
 }
 
 func requiredClusterList(t *testing.T, name string) []string {
@@ -40,10 +65,10 @@ func requiredClusterList(t *testing.T, name string) []string {
 	return values
 }
 
-func newClusterTopology(t *testing.T, crossShard CrossShardWritePolicy) *TopologyNativeExecutor {
+func newClusterTopology(t *testing.T, urls []string, crossShard CrossShardWritePolicy) *TopologyNativeExecutor {
 	t.Helper()
 	exec, err := NewTopologyNativeExecutor(
-		clusterURLs(t),
+		urls,
 		WithTopologyEndpointPolicy(EndpointPolicyNone),
 		WithTopologyWarmConnections(true),
 		WithTopologyCrossShardWritePolicy(crossShard),
@@ -72,23 +97,27 @@ func clusterDirectClient(t *testing.T, rawURL string) *Client {
 	return client
 }
 
-func clusterKeysByShard(t *testing.T, exec *TopologyNativeExecutor, count int) map[int]string {
+func clusterFlowPartitionsByShard(t *testing.T, exec *TopologyNativeExecutor, count int) map[int]string {
 	t.Helper()
-	keys := make(map[int]string, count)
-	for index := 0; index < 1_000_000 && len(keys) < count; index++ {
-		key := fmt.Sprintf("go-sdk:cluster:key:%d", index)
+	partitions := make(map[int]string, count)
+	for index := 0; index < 1_000_000 && len(partitions) < count; index++ {
+		partition := fmt.Sprintf("go-sdk:cluster:partition:%d", index)
+		key, ok := flowLogicalPartitionRoutingKey(partition)
+		if !ok {
+			t.Fatalf("failed to hash partition %q", partition)
+		}
 		route, err := exec.Route(key)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if route.Shard >= 0 && route.Shard < count {
-			keys[route.Shard] = key
+			partitions[route.Shard] = partition
 		}
 	}
-	if len(keys) < count {
-		t.Fatalf("found keys for %d of %d shards", len(keys), count)
+	if len(partitions) < count {
+		t.Fatalf("found Flow partitions for %d of %d shards", len(partitions), count)
 	}
-	return keys
+	return partitions
 }
 
 func waitForCluster(t *testing.T, timeout time.Duration, check func(context.Context) error) {

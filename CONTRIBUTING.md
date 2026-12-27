@@ -3,7 +3,7 @@
 ## Requirements
 
 - Go 1.24 or newer; the security-patched dev toolchain is pinned by `mise.toml`
-- Docker for integration/dev server work
+- `curl`, `openssl`, and `python3` for local `ferricstore2` integration scripts (or set `FERRICSTORE_BINARY` to a local `ferricstore2` `v0.2.15` binary)
 
 ```bash
 brew install mise
@@ -13,10 +13,10 @@ mise exec -- go test ./...
 
 ## Development
 
-Start a local FerricStore server:
+Start a local `ferricstore2` server on `127.0.0.1:6388`:
 
 ```bash
-docker compose up -d ferricstore
+"$(./scripts/ensure-ferricstore2.sh)" --data-dir ./flows --host 127.0.0.1 --port 6388 --protected-mode false
 ```
 
 Run unit tests:
@@ -43,18 +43,19 @@ mise exec -- go test -race ./...
 ./scripts/api-compat.sh
 ./scripts/fuzz-smoke.sh
 ./scripts/stress.sh
-./scripts/integration-docker.sh
-./scripts/integration-security-docker.sh
-./scripts/integration-cluster-docker.sh
+./scripts/integration.sh
+./scripts/integration-security.sh
+./scripts/integration-cluster.sh
+./scripts/integration-http-tls.sh
 ```
 
-The Docker suites respectively cover the released server command surface, protected mode/ACL/TLS/mTLS, and real multi-node routing/failover. `scripts/api-compat.sh` compares exported declarations with the tag stored in `.api-baseline`; update that file only after publishing the new compatibility baseline.
+The integration suites run directly against the pinned Rust `ferricstore2` `v0.2.15` binary (downloaded and SHA-256 verified by `scripts/ensure-ferricstore2.sh`, or provided via `FERRICSTORE_BINARY`) and respectively cover the native workflow command surface, protected mode/ACL/TLS/mTLS, 3-node static cluster routing/failover, and TLS HTTP/1.1. `scripts/api-compat.sh` compares exported declarations with the tag stored in `.api-baseline`; update that file only after publishing the new compatibility baseline.
 
 ## API Guidelines
 
-- Prefer typed helpers for stable FerricStore/FerricFlow commands.
+- Prefer typed helpers for stable FerricFlow commands.
 - Keep `Client.Command` as the escape hatch for commands that do not have polished typed helpers yet.
-- Do not add another persistence layer; FerricStore is the durable backend.
+- Do not add another persistence layer; `ferricstore2` is the durable backend.
 - Keep worker helpers explicit about state transitions and error policy.
 - Add a failing test first for every bug fix, including command shape, response decoding, cancellation, and ownership behavior where relevant.
 - Keep production Go files at or below 525 lines of code, not counting comments and blank lines, by splitting responsibilities.

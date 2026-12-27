@@ -1,4 +1,4 @@
-//go:build integration && !compatibility_floor
+//go:build integration
 
 package ferricstore
 
@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,7 +14,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 const (
@@ -50,7 +48,7 @@ var serverExamplesOutput = regexp.MustCompile(`// Prints( on ferricstore2)?:`)
 // TestIntegrationDocumentationExamplesPrintWhatTheySay runs the Example
 // functions that need a server and compares what they print.
 func TestIntegrationDocumentationExamplesPrintWhatTheySay(t *testing.T) {
-	flowsOnly := documentationServerHasOnlyFlows(t)
+	requireNativeDocumentationServer(t)
 	paths, err := filepath.Glob("example_*test.go")
 	if err != nil {
 		t.Fatal(err)
@@ -70,8 +68,7 @@ func TestIntegrationDocumentationExamplesPrintWhatTheySay(t *testing.T) {
 		// Each part ends where an Example function does.
 		for _, part := range strings.SplitAfter(string(contents), "\n}\n") {
 			part = serverExamplesOutput.ReplaceAllStringFunc(part, func(marker string) string {
-				needsFerricStore := strings.Contains(part, "Needs the FerricStore (Elixir) server")
-				if (needsFerricStore && flowsOnly) || (strings.Contains(marker, "ferricstore2") && !flowsOnly) {
+				if strings.Contains(part, "Needs the FerricStore (Elixir) server") {
 					return marker
 				}
 				enabled++
@@ -123,7 +120,7 @@ func TestIntegrationDocumentationExamplesPrintWhatTheySay(t *testing.T) {
 // TestIntegrationDocumentationProgramsRun runs every complete program of the
 // README and the guides.
 func TestIntegrationDocumentationProgramsRun(t *testing.T) {
-	flowsOnly := documentationServerHasOnlyFlows(t)
+	requireNativeDocumentationServer(t)
 	for _, page := range documentationPages(t) {
 		contents, err := os.ReadFile(page)
 		if err != nil {
@@ -134,18 +131,13 @@ func TestIntegrationDocumentationProgramsRun(t *testing.T) {
 			if !strings.HasPrefix(code, "package main") {
 				continue
 			}
-			before, after := string(contents[:match[0]]), string(contents[match[1]:])
+			after := string(contents[match[1]:])
 			t.Run(fmt.Sprintf("%s/%d", page, index+1), func(t *testing.T) {
 				t.Parallel()
-				switch {
-				case strings.Contains(code, `exec.Command("ferricstore2"`):
+				if strings.Contains(code, `exec.Command("ferricstore2"`) {
 					if _, err := exec.LookPath("ferricstore2"); err != nil {
 						t.Skip("this program starts ferricstore2, which is not on the PATH")
 					}
-				case strings.Contains(before, "\nNeeds `ferricstore2`") && !flowsOnly:
-					t.Skip("this guide needs ferricstore2")
-				case strings.Contains(before, "Needs the FerricStore (Elixir) server") && flowsOnly:
-					t.Skip("this guide needs FerricStore")
 				}
 				output := runDocumentationProgram(t, code)
 				if _, expected, found := strings.Cut(after, "It prints:\n\n```text\n"); found && strings.HasPrefix(after, "\n\nIt prints:") {
@@ -202,23 +194,9 @@ func documentationCommand(ctx context.Context, name string, arguments ...string)
 	return command
 }
 
-// documentationServerHasOnlyFlows tells ferricstore2 from FerricStore.
-func documentationServerHasOnlyFlows(t *testing.T) bool {
+func requireNativeDocumentationServer(t *testing.T) {
 	t.Helper()
 	if integrationUsesHTTP() {
 		t.Skip("the examples use the native protocol")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	client := integrationDirectClient(RawCodec{})
-	defer func() { _ = client.Close() }()
-	_, err := client.KV().Get(ctx, "documentation:probe")
-	var refused NativeError
-	if errors.As(err, &refused) && strings.Contains(refused.Error(), "not supported by this server") {
-		return true
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	return false
 }

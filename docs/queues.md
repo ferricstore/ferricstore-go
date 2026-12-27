@@ -118,7 +118,7 @@ handler returned:
 |---|---|
 | `nil` | is `completed` |
 | an error | comes back after a wait, and is `failed` after the last try ([Retries](retries.md)) |
-| `ferricstore.ReleaseWith("wrong model")` | goes back at once, with no try used up (`ferricstore2` 0.2.11 or newer) |
+| `ferricstore.ReleaseWith("wrong model")` | goes back at once, with no try used up |
 
 `WorkerOptions` you will want to set:
 
@@ -140,7 +140,7 @@ There are three ways to run one:
   with `Drain`, `Stop`, `Join` and `Stats`.
 
 The interval is how long to wait when nothing was due. For the shortest wait use
-[push](push.md) on `ferricstore2`.
+[push](push.md).
 
 A worker service, whole:
 
@@ -186,8 +186,7 @@ To stop without leaving jobs behind, see
 ## Taking some work first
 
 A GPU worker with a model in memory is quick with that model's jobs and slow with
-others. Let it take those first, and the others when there are none
-(`ferricstore2` 0.2.12 or newer):
+others. Let it take those first, and the others when there are none:
 
 ```go
 loadedModels := func() []string { return []string{"model:llama", "model:whisper"} }
@@ -249,8 +248,8 @@ for len(batch) > 0 {
 }
 ```
 
-`ferricstore2` 0.2.2 or newer runs it as one command. For other servers, for HTTP
-clients, and when an option has no compact form (a result, payload or values on
+`ferricstore2` runs it as one fused command over native TCP. For HTTP clients,
+and when an option has no compact form (a result, payload or values on
 the completion; payloads or several states on the claim), the SDK sends
 `CompleteMany` and then `ClaimJobs`. It decides before it sends anything, so it
 never repeats a request that may have run. Set `NoFallback` to get

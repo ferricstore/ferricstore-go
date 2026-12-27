@@ -210,10 +210,8 @@ type SearchOptions struct {
 //		},
 //	})
 //
-// Setting RetentionTTLMS or HistoryMaxEvents alone stays compatible with
-// FerricStore 0.11.4 and newer (using the text command). Combining
-// RetentionTTLMS or HistoryMaxEvents with MaxRunning or MaxReleases uses the
-// typed map form and requires FerricStore 0.12.27 or newer, or ferricstore2.
+// Combining RetentionTTLMS or HistoryMaxEvents with MaxRunning or MaxReleases
+// sends the structured typed map form to ferricstore2.
 type PolicyOptions struct {
 	// MaxActiveMS ends a Flow as failed when it is older than this, in
 	// milliseconds up to a year, or never with [FlowMaxActiveInfinity]. nil
@@ -244,9 +242,6 @@ type PolicyOptions struct {
 	ExpectedGeneration *int64
 	// StatePolicies holds the policies of single states, with their Mode and
 	// how many may run at once. A state may be in States or here, not in both.
-	// MaxRunning requires FerricStore 0.12.27 or newer, or ferricstore2;
-	// combining MaxRunning or MaxReleases with type-level RetentionTTLMS or
-	// HistoryMaxEvents uses the typed map form and has the same requirement.
 	StatePolicies map[string]FlowStatePolicy
 	// IndexedAttributes are up to 3 attribute names that searches and counts
 	// can use. nil keeps the present ones, and an empty list removes them.

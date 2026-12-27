@@ -20,9 +20,10 @@ The workflow runs every gate before creating the public semver tag.
    ./scripts/fuzz-smoke.sh
    ./scripts/stress.sh
    mise exec -- go run golang.org/x/vuln/cmd/govulncheck@v1.6.0 ./...
-   ./scripts/integration-docker.sh
-   ./scripts/integration-security-docker.sh
-   ./scripts/integration-cluster-docker.sh
+   ./scripts/integration.sh
+   ./scripts/integration-security.sh
+   ./scripts/integration-cluster.sh
+   ./scripts/integration-http-tls.sh
    ```
 
 3. Confirm `git diff --check` is clean and `go mod tidy` did not change `go.mod` or `go.sum` unexpectedly.

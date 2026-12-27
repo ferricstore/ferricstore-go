@@ -144,8 +144,7 @@ type ForkCancelResult struct {
 //	})
 //
 // Asked again it answers the same and makes nothing new. Compare the arms with
-// [Client.ForkGet]. To put the Flow itself back, use [Client.Rewind]. It needs
-// FerricStore 0.12.25 or newer, or ferricstore2.
+// [Client.ForkGet]. To put the Flow itself back, use [Client.Rewind].
 func (c *Client) Fork(ctx context.Context, opt ForkOptions) (ForkResult, error) {
 	if opt.ID == "" || opt.ToEvent == "" || opt.Group == "" || opt.Arm == "" {
 		return ForkResult{}, errors.New("flow fork requires ID, ToEvent, Group and Arm")

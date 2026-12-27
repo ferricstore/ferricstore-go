@@ -5,7 +5,7 @@ the server and a deploy of its own, how long a lease is, what happens when a ste
 runs twice, and what to watch. Read it when your first worker runs on your laptop
 and is about to run somewhere else.
 
-A worker service that works with both servers:
+A worker service that finishes its current batch before exiting:
 
 ```go
 package main
@@ -130,7 +130,7 @@ _, err = encodeVideo(working, job.Payload)
 A deploy stops your workers in the middle of their work. What they hold should not
 wait for its leases, and should not lose a try. There are three ways.
 
-**Drain**, with `ferricstore2` 0.2.11 or newer, gives back what is not finished:
+**Drain** gives back what is not finished:
 
 ```go
 stopping, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
@@ -157,7 +157,7 @@ slog.Info("stopped", "completed", result.Completed, "handed back", result.Releas
 A Flow that went back has not used up a try. A policy allows it 100 times in a row
 (`MaxReleases`); one more counts as a retry.
 
-**Finish the batch**, with any server: the program at the top of this page. It
+**Finish the batch:** the program at the top of this page. It
 claims nothing new after the signal, and ends when the last handler does. Give the
 machine more time than your slowest batch.
 
@@ -222,19 +222,7 @@ if waiting.Count != nil {
 ```
 
 **Prometheus.** `ferricstore2` serves `/metrics`, `/health/live` and
-`/health/ready` itself when it is started with `--health-port`. From a FerricStore
-server you get the same text through the client:
-
-```go
-text, err := client.FerricStoreMetricsText(ctx)
-if err != nil {
-	return err
-}
-fmt.Println(text) // answer a scrape with it, as it is
-```
-
-`FerricStoreMetrics` is an older form that puts the numbers in a map and loses some
-of them. It is deprecated.
+`/health/ready` itself when it is started with `--health-port`.
 
 ## Before you go live
 

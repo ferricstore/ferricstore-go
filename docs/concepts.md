@@ -200,17 +200,15 @@ What the server does promise is that a Flow *moves* once: one transition, one
 result, however many workers tried. The change is on disk before the answer is
 sent.
 
-## Two servers
+## The server
 
-The SDK talks to two servers:
+The SDK targets **`ferricstore2`**, the Rust workflow server (`v0.2.15`). It ships
+as one binary, keeps Flows, schedules, governance, FQL queries and forks on disk,
+supports `Release`/`Drain`, [push](push.md) delivery and preferred partitions, and
+can run standalone, as a 3-node cluster, or as a [child process](embedded.md) of
+your program.
 
-| | FerricStore | ferricstore2 |
-|---|---|---|
-| Flows: queues, workflows, schedules, governance, queries | yes | yes |
-| [key-value stores](stores.md), Pub/Sub, transactions | yes | no |
-| `Release` and `Drain`, [push](push.md), preferred partitions | no | yes |
-| written in | Elixir | Rust |
-| runs as a [child process](embedded.md) of your program | no | yes |
-
-A program that only uses Flows runs on either one, and changes the address to
-move.
+`ferricstore2` is workflow-only: it supports all `FLOW.*` commands, `PING`,
+`ACL`, `AUTH`, `HELLO`, `FERRICSTORE.CAPABILITIES`, `SHARDS` and `CLUSTER.ROLE`.
+Legacy key-value store helpers remain in the Go package only for module API
+compatibility and are not supported by `ferricstore2`.
