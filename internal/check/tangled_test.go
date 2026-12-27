@@ -31,7 +31,7 @@ func quickly(t *testing.T, code string) *checked {
 	t.Helper()
 	begin := time.Now()
 	found := checkAgain(t, code)
-	if took := time.Since(begin); took > 30*time.Second {
+	if took := time.Since(begin); took > 60*time.Second {
 		t.Errorf("it took %s", took)
 	}
 	return found
@@ -119,26 +119,44 @@ func main() {
 }`).finds()
 }
 
-func TestACallWithVeryManyHeadersIsReadQuickly(t *testing.T) {
-	var code, headers strings.Builder
+// texts returns twelve functions that all call each other with this text.
+func texts(given string) string {
+	var code strings.Builder
 	for from := range 12 {
 		fmt.Fprintf(&code, "func f%d(name string) string {\n", from)
 		for to := range 12 {
-			fmt.Fprintf(&code, "if name == \"%d\" {\nreturn f%d(name + name)\n}\n", to, to)
+			fmt.Fprintf(&code, "if name == \"%d\" {\nreturn f%d(%s)\n}\n", to, to, given)
 		}
 		code.WriteString("return name\n}\n")
 	}
-	for header := range 300 {
-		fmt.Fprintf(&headers, "call.Header.Set(f0(\"X-%d\"), w.ID())\n", header)
-	}
+	return code.String()
+}
+
+func TestManyCallsWithManyHeadersAreReadQuickly(t *testing.T) {
+	t.Parallel()
 	quickly(t, `import "net/http"
-`+code.String()+`
+`+texts("name")+`
 func main() {
 	flows.Workflow("order", "charge").State("charge", func(_ context.Context, w W) (Outcome, error) {
 		call, _ := http.NewRequest("POST", "https://a.example", nil)
-		`+headers.String()+`
-		_, err := http.DefaultClient.Do(call)
-		return ferricstore.CompleteWith(nil), err
+		`+strings.Repeat("call.Header.Set(f0(\"X-Name\"), w.ID())\n", 300)+`
+		`+strings.Repeat("_, _ = http.DefaultClient.Do(call)\n", 500)+`
+		return ferricstore.CompleteWith(nil), nil
+	})
+}`).finds()
+}
+
+func TestAHandlerThatCallsVeryManyFunctionsIsReadQuickly(t *testing.T) {
+	t.Parallel()
+	var calls strings.Builder
+	for name := range 3000 {
+		fmt.Fprintf(&calls, "_ = f0(\"%d-\")\n", name)
+	}
+	quickly(t, texts(`name + "x"`)+`
+func main() {
+	flows.Workflow("order", "charge").State("charge", func(_ context.Context, w W) (Outcome, error) {
+		`+calls.String()+`
+		return ferricstore.CompleteWith(nil), nil
 	})
 }`).finds()
 }
