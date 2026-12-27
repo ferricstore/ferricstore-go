@@ -113,7 +113,7 @@ The SDK talks to two servers. **FerricStore** has Flows and key-value stores.
 worker shuts down, can push jobs, and can run as a child process of your program.
 Code that uses Flows runs on both.
 
-Go SDK 0.21.0 requires FerricStore 0.11.4 or newer, or any `ferricstore2`. Some
+Go SDK 0.22.0 requires FerricStore 0.11.4 or newer, or any `ferricstore2`. Some
 features need a newer one: see [Versions](docs/configuration.md#versions).
 
 ## Examples

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.22.0 - 2026-12-27
+
 - Add `ferricstore-check`, a command that finds mistakes in workflow code before it runs:
   a state without a handler, a loop without an end, an outcome that is not returned, a
   handler that returns `nil, nil`. It also points at work that a second run of a handler
