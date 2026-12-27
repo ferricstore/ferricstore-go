@@ -13,6 +13,7 @@ import (
 const (
 	maxDepth  = 40
 	maxValues = 200
+	maxSteps  = 2_000
 )
 
 // scope says what each parameter of the functions around a place was given.
@@ -34,26 +35,6 @@ func (s *scope) lookup(object types.Object) (value, bool) {
 type value struct {
 	expr  ast.Expr
 	scope *scope
-}
-
-// function is one of the project, or a function literal in it.
-type function struct {
-	node  ast.Node // *ast.FuncDecl or *ast.FuncLit
-	scope *scope
-}
-
-func (f function) body() *ast.BlockStmt {
-	if declared, ok := f.node.(*ast.FuncDecl); ok {
-		return declared.Body
-	}
-	return f.node.(*ast.FuncLit).Body
-}
-
-func (f function) kind() *ast.FuncType {
-	if declared, ok := f.node.(*ast.FuncDecl); ok {
-		return declared.Type
-	}
-	return f.node.(*ast.FuncLit).Type
 }
 
 // possible is what an expression may stand for.
@@ -81,8 +62,21 @@ func (a *possible) add(b possible) {
 // variables, parameters, fields, tables and functions of the project.
 func (p *program) values(given value) possible { return p.follow(given, 0) }
 
+// ask begins a question about a value, or a part of one. Functions that all call
+// each other have more ways through them than anybody can follow, so that a
+// question ends after a number of steps.
+func (p *program) ask() (answered func()) {
+	if p.asked == 0 {
+		p.steps = 0
+	}
+	p.asked++
+	return func() { p.asked-- }
+}
+
 func (p *program) follow(given value, depth int) possible {
-	if given.expr == nil || depth > maxDepth {
+	defer p.ask()()
+	p.steps++
+	if given.expr == nil || depth > maxDepth || p.steps > maxSteps {
 		return unknown()
 	}
 	itself := possible{values: []value{given}, sure: true}
@@ -278,7 +272,7 @@ func (p *program) followCall(call *ast.CallExpr, given value, depth int) possibl
 		return itself
 	}
 	found := possible{sure: true}
-	for _, answer := range returned(*made) {
+	for _, answer := range p.returned(*made) {
 		if len(answer.Results) == 0 {
 			return itself
 		}
@@ -290,123 +284,6 @@ func (p *program) followCall(call *ast.CallExpr, given value, depth int) possibl
 	return found
 }
 
-// returned lists the return statements of a function, without those of the
-// functions that are made in it.
-func returned(of function) []*ast.ReturnStmt {
-	var found []*ast.ReturnStmt
-	ast.Inspect(of.body(), func(node ast.Node) bool {
-		switch node := node.(type) {
-		case *ast.FuncLit:
-			return false
-		case *ast.ReturnStmt:
-			found = append(found, node)
-		}
-		return true
-	})
-	return found
-}
-
-// callee returns the function of the project that a call runs, with what the
-// call gives to its parameters. It is nil when that is not one, or not sure.
-func (p *program) callee(call *ast.CallExpr, around *scope, depth int) *function {
-	if depth > maxDepth {
-		return nil
-	}
-	found := p.functionsOf(value{call.Fun, around}, depth+1)
-	if len(found) != 1 {
-		return nil
-	}
-	made := found[0]
-	given := map[types.Object]value{}
-	place := 0
-	for _, field := range made.kind().Params.List {
-		_, variadic := field.Type.(*ast.Ellipsis)
-		for _, name := range field.Names {
-			if object := p.info.Defs[name]; object != nil {
-				given[object] = value{nil, around}
-				if !variadic && !call.Ellipsis.IsValid() && place < len(call.Args) {
-					given[object] = value{call.Args[place], around}
-				}
-			}
-			place++
-		}
-		if len(field.Names) == 0 {
-			place++
-		}
-	}
-	return &function{made.node, &scope{made.scope, given}}
-}
-
-// functionsOf finds the functions of the project that an expression stands for.
-func (p *program) functionsOf(given value, depth int) []function {
-	if depth > maxDepth {
-		return nil
-	}
-	if declared := p.functionNamed(given.expr); declared != nil {
-		return p.declared(declared, given)
-	}
-	var found []function
-	for _, each := range p.follow(given, depth+1).values {
-		if literal, ok := each.expr.(*ast.FuncLit); ok {
-			found = append(found, function{literal, each.scope})
-		} else if declared := p.functionNamed(each.expr); declared != nil {
-			found = append(found, p.declared(declared, each)...)
-		}
-	}
-	return found
-}
-
-func (p *program) declared(declared *types.Func, given value) []function {
-	node := p.functions[declared]
-	if node == nil {
-		node = p.functions[p.onlyImplementation(declared)]
-	}
-	if node == nil {
-		return nil
-	}
-	inner := &scope{given: map[types.Object]value{}}
-	if node.Recv != nil && len(node.Recv.List) == 1 && len(node.Recv.List[0].Names) == 1 {
-		if selector, ok := ast.Unparen(given.expr).(*ast.SelectorExpr); ok {
-			inner.given[p.info.Defs[node.Recv.List[0].Names[0]]] = value{selector.X, given.scope}
-		}
-	}
-	return []function{{node, inner}}
-}
-
-// onlyImplementation returns the method behind a method of an interface, when
-// the project has just one type for that interface.
-func (p *program) onlyImplementation(method *types.Func) *types.Func {
-	receiver := method.Signature().Recv()
-	if receiver == nil || !p.packages[method.Pkg()] {
-		return nil
-	}
-	wanted, ok := receiver.Type().Underlying().(*types.Interface)
-	if !ok {
-		return nil
-	}
-	var only *types.Func
-	for owner := range p.packages {
-		for _, name := range owner.Scope().Names() {
-			named, ok := owner.Scope().Lookup(name).(*types.TypeName)
-			if !ok || named.IsAlias() || types.IsInterface(named.Type()) {
-				continue
-			}
-			pointer := types.NewPointer(named.Type())
-			if !types.Implements(pointer, wanted) {
-				continue
-			}
-			object, _, _ := types.LookupFieldOrMethod(pointer, true, method.Pkg(), method.Name())
-			if found, ok := object.(*types.Func); ok {
-				if only != nil {
-					return nil
-				}
-				only = found
-			}
-		}
-	}
-	return only
-}
-
 // names are the texts that an expression may be.
 type names struct {
 	texts []string
@@ -416,7 +293,9 @@ type names struct {
 
 // texts returns nil when an expression cannot be read.
 func (p *program) texts(given value) *names {
-	if given.expr == nil {
+	defer p.ask()()
+	p.steps++
+	if given.expr == nil || p.steps > maxSteps {
 		return nil
 	}
 	if text, ok := p.constant(given.expr); ok {

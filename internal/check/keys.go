@@ -139,7 +139,7 @@ func (k *keys) of(call *ast.CallExpr, around *scope) (found []key, open bool) {
 			found, open = append(found, more...), open || isOpen && k.isBuilder(node)
 			break
 		}
-		more, isOpen := k.named(inner, around)
+		more, isOpen := k.named(inner, around, seen, 0)
 		found, open = append(found, more...), open || isOpen
 		node = argument(inner, -1)
 	}
@@ -183,7 +183,7 @@ func (k *keys) isBuilder(node ast.Expr) bool {
 
 // in finds the keys in a struct, a table or a request.
 func (k *keys) in(given value, seen map[types.Object]bool, depth int) (found []key, open bool) {
-	if depth > maxDepth || given.expr == nil {
+	if depth > maxDepth || given.expr == nil || k.steps > maxSteps {
 		return nil, true
 	}
 	if object := k.root(given.expr); object != nil && !seen[object] {
@@ -227,7 +227,7 @@ func (k *keys) in(given value, seen map[types.Object]bool, depth int) (found []k
 	// "pay(paramsFor(order))": the function may set the key on what it returns.
 	if call, ok := ast.Unparen(given.expr).(*ast.CallExpr); ok {
 		if made := k.callee(call, given.scope, 0); made != nil {
-			for _, answer := range returned(*made) {
+			for _, answer := range k.returned(*made) {
 				if len(answer.Results) > 0 && k.isTable(answer.Results[0]) {
 					more, isOpen := k.in(value{answer.Results[0], made.scope}, seen, depth+1)
 					found, open = append(found, more...), open || isOpen
@@ -284,7 +284,7 @@ func (k *keys) setOn(object types.Object, around *scope, seen map[types.Object]b
 	}
 	for _, call := range k.uses[object] {
 		if argument(call, -1) != nil && k.root(argument(call, -1)) == object {
-			more, isOpen := k.named(call, around)
+			more, isOpen := k.named(call, around, seen, depth)
 			found, open = append(found, more...), open || isOpen
 			continue
 		}
@@ -336,7 +336,7 @@ func parameterAt(p *program, of function, place int) types.Object {
 }
 
 // named reads "header.Set("Idempotency-Key", key)" and "SetIdempotencyKey(key)".
-func (k *keys) named(call *ast.CallExpr, around *scope) (found []key, open bool) {
+func (k *keys) named(call *ast.CallExpr, around *scope, seen map[types.Object]bool, depth int) (found []key, open bool) {
 	selector, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
 	if !ok {
 		return nil, false
@@ -345,7 +345,7 @@ func (k *keys) named(call *ast.CallExpr, around *scope) (found []key, open bool)
 	case 1:
 		found = append(found, key{selector.Sel.Name, value{call.Args[0], around}})
 		if k.isTable(call.Args[0]) {
-			more, isOpen := k.in(value{call.Args[0], around}, map[types.Object]bool{}, 0)
+			more, isOpen := k.in(value{call.Args[0], around}, seen, depth+1)
 			found, open = append(found, more...), isOpen
 		}
 	case 2:
@@ -371,6 +371,7 @@ func (k *keys) parameters(call *ast.CallExpr, around *scope) []key {
 
 // mayBeGiven is true when a call gets a key, or something that hides one.
 func (k *keys) mayBeGiven(call *ast.CallExpr, around *scope) bool {
+	defer k.ask()()
 	found, open := k.of(call, around)
 	return open || slices.ContainsFunc(found, func(each key) bool {
 		return aKey.MatchString(each.name) || perhapsAKey.MatchString(each.name)
@@ -380,6 +381,7 @@ func (k *keys) mayBeGiven(call *ast.CallExpr, around *scope) bool {
 // whatChanges returns the part of the key of a call that is another one in the
 // next run, such as "uuid.NewString()".
 func (k *keys) whatChanges(call *ast.CallExpr, around *scope) ast.Expr {
+	defer k.ask()()
 	found, _ := k.of(call, around)
 	for _, each := range found {
 		if aKey.MatchString(each.name) {
@@ -471,7 +473,7 @@ func (k *keys) changingCall(
 		return nil // It gives what is stored with the Flow.
 	}
 	if made := k.callee(call, given.scope, 0); made != nil {
-		for _, answer := range returned(*made) {
+		for _, answer := range k.returned(*made) {
 			for _, part := range answer.Results {
 				if found := k.changingPart(value{part, made.scope}, seen, depth+1); found != nil {
 					return found

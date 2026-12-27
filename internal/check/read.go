@@ -11,8 +11,12 @@ import (
 	"strings"
 )
 
-// maxCalls is how many functions that call each other are followed.
-const maxCalls = 25
+const (
+	// maxCalls is how many functions that call each other are followed.
+	maxCalls = 25
+	// maxFunctions is how many functions are followed for one handler.
+	maxFunctions = 10_000
+)
 
 // What a handler can return. A transition has its targets, and an applied
 // outcome means that the Flow moved already.
@@ -237,8 +241,12 @@ type reader struct {
 	reading *reading
 	guards  *guards
 	active  []string
-	known   map[string][]result
-	made    map[string]*outcome
+	// around are the functions that are being followed.
+	around []ast.Node
+	// followed counts the functions of this handler.
+	followed int
+	known    map[string][]result
+	made     map[string]*outcome
 }
 
 func (r *reader) settle(state string, found *outcome) {
@@ -313,15 +321,59 @@ func (r *reader) function(run function, start *point, by way) []result {
 	if found, ok := r.known[key]; ok {
 		return found
 	}
-	if slices.Contains(r.active, key) || len(r.active) > maxCalls {
+	if slices.Contains(r.active, key) {
 		return nil // It calls itself: that adds nothing new.
 	}
-	r.active = append(r.active, key)
+	if len(r.active) == 0 {
+		r.followed = 0
+	}
+	r.followed++
+	if len(r.active) > maxCalls && r.goesAround() {
+		return nil
+	}
+	if len(r.active) > maxCalls || r.followed > maxFunctions {
+		return r.tooDeep(run, begin)
+	}
+	r.active, r.around = append(r.active, key), append(r.around, run.node)
 	frame := &frame{scope: run.scope, root: run.node, way: by, kind: run.kind()}
 	r.follow(run.body(), begin, frame)
-	r.active = r.active[:len(r.active)-1]
-	r.known[key] = frame.returns
-	return frame.returns
+	r.active, r.around = r.active[:len(r.active)-1], r.around[:len(r.around)-1]
+	r.known[key] = distinct(frame.returns)
+	return r.known[key]
+}
+
+// goesAround is true when a function calls itself with another text each time.
+func (r *reader) goesAround() bool {
+	times := map[ast.Node]int{}
+	for _, node := range r.around {
+		times[node]++
+	}
+	return slices.Max(slices.Collect(maps.Values(times))) > 2
+}
+
+// tooDeep is what is known of a function that is not followed any more.
+func (r *reader) tooDeep(run function, here *point) []result {
+	if results := run.kind().Results; results != nil {
+		for _, field := range results.List {
+			if outcomeType(r.info.TypeOf(field.Type)) {
+				return []result{{point: here, outcomes: []*outcome{r.outcome(outcome{kind: unread, node: run.node})}}}
+			}
+		}
+	}
+	return []result{{point: here}}
+}
+
+// distinct leaves out the ways to end that are there already.
+func distinct(ends []result) []result {
+	var found []result
+	for _, end := range ends {
+		if !slices.ContainsFunc(found, func(other result) bool {
+			return other.mistake == end.mistake && other.point.equal(end.point) && slices.Equal(other.outcomes, end.outcomes)
+		}) {
+			found = append(found, end)
+		}
+	}
+	return found
 }
 
 // follow goes through the body of a function, and leaves its ways to end in the

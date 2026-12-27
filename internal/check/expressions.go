@@ -430,7 +430,7 @@ func (r *reader) own(run function, node *ast.CallExpr, here *point, frame *frame
 	if ends == nil && !r.follows(run, here, by) {
 		return nil // It never comes back.
 	}
-	return ends
+	return distinct(ends)
 }
 
 // follows is true when a function is being followed already: it calls itself.

@@ -74,6 +74,13 @@ type program struct {
 	// functions are the declarations of the project.
 	functions map[*types.Func]*ast.FuncDecl
 	index     *index
+	// steps counts what one question about a value looked at, and asked how many
+	// of its parts are being answered.
+	steps, asked int
+	// answers are the return statements of a function, and implementations the
+	// only method behind one of an interface. Both are looked for once.
+	answers         map[ast.Node][]*ast.ReturnStmt
+	implementations map[*types.Func]*types.Func
 }
 
 // load reads the packages that the patterns name, as "go build" does, with
@@ -144,6 +151,9 @@ func newProgram(packages []*listed, read func(string) ([]byte, error)) (*program
 		byPosition: map[*token.File]*sourceFile{},
 		packages:   map[*types.Package]bool{},
 		functions:  map[*types.Func]*ast.FuncDecl{},
+
+		answers:         map[ast.Node][]*ast.ReturnStmt{},
+		implementations: map[*types.Func]*types.Func{},
 	}
 	exports := map[string]string{}
 	for _, found := range packages {
