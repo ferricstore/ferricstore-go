@@ -214,7 +214,9 @@ type ScheduleFireDueOptions struct {
 	// milliseconds; nil means 30,000.
 	LeaseMS *int64
 	// BlockMS waits up to this many milliseconds for a schedule to become due;
-	// nil does not wait, and 0 waits without an end.
+	// nil does not wait. With 0 it waits without an end: the client disables
+	// its default timeout so only ctx ends the wait, and uses a dedicated
+	// waiting lane on a native connection.
 	BlockMS *int64
 	// Limit is the most schedules to run in this pass; nil means 100.
 	Limit *int

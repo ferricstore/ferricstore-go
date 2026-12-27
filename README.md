@@ -24,7 +24,7 @@ docker compose up -d ferricstore  # from a checkout of this repository
 Or, without Docker, `ferricstore2`, which has Flows but no key-value side:
 
 ```bash
-VERSION=0.2.14 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
+VERSION=0.2.15 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
 curl -L https://github.com/ferricstore/ferricstore2/releases/download/v$VERSION/ferricstore2-v$VERSION-$PLATFORM.tar.gz | tar -xz
 ./ferricstore2-v$VERSION-$PLATFORM/ferricstore2 --data-dir ./flows
 ```

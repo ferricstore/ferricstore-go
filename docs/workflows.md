@@ -78,6 +78,12 @@ out where it was.
 | an error, as the second value | as `WorkerOptions.ErrorPolicy` says; a retry unless you set it |
 | `nil, nil` | ends as `failed`: this is a mistake, which [the checker](check.md) finds |
 
+If a handler returns `nil` with no error, an invalid outcome (such as a `Priority`
+for a FIFO state), or a value the codec or frame/request size limit cannot store,
+the worker fails only that Flow and goes on with the rest (with
+`ErrorPolicyReturn`, it stops and returns the error instead). Transport,
+authentication, backpressure and closed-client failures never fail a Flow.
+
 `TransitionTo` has more to set on the value it returns, such as a time before
 which the next step must not start:
 

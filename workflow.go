@@ -161,9 +161,12 @@ func FailWith(err any) FailResult {
 
 // WorkflowHandler does the work of one state and says what happens next. An
 // error follows the [ErrorPolicy] of the worker, which tries again unless you
-// say otherwise. Returning nil without an error is a mistake: the Flow fails for
-// good with "workflow handler returned nil or unknown outcome", and the worker
-// goes on with the next one.
+// say otherwise. Returning nil without an error fails the Flow for good with
+// "workflow handler returned nil or unknown outcome"; an invalid outcome (such
+// as a priority on a FIFO state) or a value the codec or frame size limit
+// cannot store likewise fails only that Flow and lets the worker continue,
+// unless [ErrorPolicy] is [ErrorPolicyReturn], which stops the worker with the
+// error.
 //
 //	var ship ferricstore.WorkflowHandler = func(ctx context.Context, w ferricstore.WorkflowContext) (ferricstore.Outcome, error) {
 //		return ferricstore.TransitionTo("shipped", nil), nil
@@ -493,9 +496,13 @@ type WorkflowWorker struct {
 //		}
 //	}
 //
-// With no error of the server it returns nil, also when a handler failed: that
-// error is kept with the Flow. A Flow that another worker took over is no error
-// either, but counted as Lost.
+// With no error of the server it returns nil, also when a handler failed or
+// returned an outcome that could not be encoded, exceeded the request size
+// limit, or was locally invalid: that error is kept with the Flow so the worker
+// can go on (unless ErrorPolicy is [ErrorPolicyReturn]). Pre-send transport,
+// auth, backpressure and closed-client errors are returned instead of failing
+// Flows. A Flow that another worker took over is no error either, but counted
+// as Lost.
 func (w *WorkflowWorker) RunOnce(ctx context.Context) (WorkflowWorkerResult, error) {
 	result, done := w.runOnce(ctx, nil)
 	return result, done.err
