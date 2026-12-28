@@ -19,6 +19,7 @@ func Request() *http.Request                                            { return
 func Sign(*http.Request)                                                {}
 func Pay(total int, idempotencyKey string) error                        { return nil }
 func Run(func())                                                        {}
+func Retry(func() error) error                                          { return nil }
 func Workflow() *ferricstore.Workflow                                   { return nil }
 func Post(url string) error                                             { return nil }
 

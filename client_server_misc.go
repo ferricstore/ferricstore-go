@@ -9,7 +9,8 @@ import (
 // SlowLogGet returns the commands that took longest, newest first, each as [id,
 // time, duration, command] with both times in microseconds. count limits how
 // many, and nil takes the server's default. What counts as slow is the setting
-// "slowlog-log-slower-than". Needs the FerricStore (Elixir) server.
+// "slowlog-log-slower-than". Legacy command, kept for compatibility:
+// ferricstore2 does not support it.
 //
 //	count := 10
 //	entries, err := client.SlowLogGet(ctx, &count)
@@ -31,8 +32,8 @@ func (c *Client) SlowLogGet(ctx context.Context, count *int) (any, error) {
 	return c.typedReply(ctx, args...)
 }
 
-// SlowLogLen returns how many entries the slow log holds. Needs the FerricStore
-// (Elixir) server.
+// SlowLogLen returns how many entries the slow log holds. Legacy command, kept
+// for compatibility: ferricstore2 does not support it.
 //
 //	count, err := client.SlowLogLen(ctx)
 func (c *Client) SlowLogLen(ctx context.Context) (int64, error) {
@@ -41,7 +42,8 @@ func (c *Client) SlowLogLen(ctx context.Context) (int64, error) {
 }
 
 // SlowLogReset empties the slow log, so that the next look shows only new
-// entries. Needs the FerricStore (Elixir) server.
+// entries. Legacy command, kept for compatibility: ferricstore2 does not
+// support it.
 //
 //	if err := client.SlowLogReset(ctx); err != nil {
 //		return err
@@ -51,8 +53,8 @@ func (c *Client) SlowLogReset(ctx context.Context) error {
 	return c.typedStatus(ctx, "SLOWLOG", "RESET")
 }
 
-// Select always fails, because FerricStore has one database. It exists for
-// programs ported from Redis; separate data by key prefix instead.
+// Select always fails, because the server has one database. It exists for
+// programs ported from Redis.
 //
 //	err := client.Select(ctx, 1) // SELECT not supported
 //	_, _ = client.KV().Get(ctx, "staging:order:1001")
@@ -64,9 +66,9 @@ func (c *Client) Select(ctx context.Context, db int) error {
 	return c.typedStatus(ctx, "SELECT", db)
 }
 
-// Wait always returns 0 at once. In Redis it waits for copies of a write;
-// FerricStore answers a write only after it is stored safely, so there is
-// nothing to wait for.
+// Wait asks for copies of a write, as in Redis. ferricstore2 answers a write
+// only after it is stored safely, so there is nothing to wait for. Legacy
+// command, kept for compatibility: ferricstore2 does not support it.
 //
 //	replicas, err := client.Wait(ctx, 1, 100) // 0
 func (c *Client) Wait(ctx context.Context, replicas, timeoutMS int64) (int64, error) {
@@ -98,8 +100,8 @@ func (c *Client) WaitAOF(ctx context.Context, local, replicas, timeoutMS int64) 
 }
 
 // Object returns internal facts about one key: "ENCODING", "FREQ", "IDLETIME"
-// or "REFCOUNT" and then the key. [Client.KeyInfo] tells more. Needs the
-// FerricStore (Elixir) server.
+// or "REFCOUNT" and then the key. [Client.KeyInfo] tells more. Legacy command,
+// kept for compatibility: ferricstore2 does not support it.
 //
 //	encoding, err := client.Object(ctx, "ENCODING", "order:1001")
 //	if err != nil {
@@ -123,8 +125,8 @@ func (c *Client) ObjectRefCount(ctx context.Context, key string) (int64, error) 
 	return nonNegativeInt64Response("OBJECT REFCOUNT", value, err)
 }
 
-// ObjectHelp returns the help text of the OBJECT command. Needs the FerricStore
-// (Elixir) server.
+// ObjectHelp returns the help text of the OBJECT command. Legacy command, kept
+// for compatibility: ferricstore2 does not support it.
 //
 //	help, err := client.ObjectHelp(ctx)
 //	if err != nil {
@@ -142,8 +144,8 @@ func (c *Client) ObjectHelp(ctx context.Context) (any, error) {
 //
 //	listeners, err := client.Publish(ctx, "orders", "order:1001 paid")
 //
-// Receive messages with [Client.OpenPubSub]. Needs the FerricStore (Elixir)
-// server.
+// Receive messages with [Client.OpenPubSub]. Legacy command, kept for
+// compatibility: ferricstore2 does not support it.
 func (c *Client) Publish(ctx context.Context, channel, message string) (int64, error) {
 	value, err := c.typedReply(ctx, "PUBLISH", channel, message)
 	return nonNegativeInt64Response("PUBLISH", value, err)
@@ -224,7 +226,8 @@ func (c *Client) PUnsubscribe(ctx context.Context, patterns ...string) (any, err
 
 // PubSubChannels lists the channels that have a subscriber now, all of them or
 // those that match a pattern. Channels reached only through patterns are not
-// listed. Needs the FerricStore (Elixir) server.
+// listed. Legacy command, kept for compatibility: ferricstore2 does not support
+// it.
 //
 //	channels, err := client.PubSubChannels(ctx, "tenant:*")
 func (c *Client) PubSubChannels(ctx context.Context, pattern string) ([]string, error) {
@@ -238,7 +241,8 @@ func (c *Client) PubSubChannels(ctx context.Context, pattern string) ([]string, 
 
 // PubSubNumSub returns the number of subscribers of each given channel, 0 for
 // one without any. Use it to skip building an expensive message that nobody
-// reads. Needs the FerricStore (Elixir) server.
+// reads. Legacy command, kept for compatibility: ferricstore2 does not support
+// it.
 //
 //	listeners, err := client.PubSubNumSub(ctx, "prices")
 //	if err != nil || listeners["prices"] == 0 {
@@ -309,7 +313,8 @@ func (c *Client) pubSubCounts(ctx context.Context, subcommand string, channels [
 }
 
 // PubSubNumPat returns how many pattern subscriptions exist on the server, all
-// clients together. Needs the FerricStore (Elixir) server.
+// clients together. Legacy command, kept for compatibility: ferricstore2 does
+// not support it.
 //
 //	patterns, err := client.PubSubNumPat(ctx)
 func (c *Client) PubSubNumPat(ctx context.Context) (int64, error) {
@@ -317,24 +322,25 @@ func (c *Client) PubSubNumPat(ctx context.Context) (int64, error) {
 	return nonNegativeInt64Response("PUBSUB NUMPAT", value, err)
 }
 
-// Save does nothing on FerricStore, which stores every write before it answers.
-// It exists for programs ported from Redis.
+// Save asks the server to store everything, for programs ported from Redis.
+// ferricstore2 stores every write before it answers. Legacy command, kept for
+// compatibility: ferricstore2 does not support it.
 //
 //	err := client.Save(ctx) // nothing to wait for
 func (c *Client) Save(ctx context.Context) error {
 	return c.typedStatus(ctx, "SAVE")
 }
 
-// BgSave does nothing on FerricStore, for the reason given at [Client.Save].
+// BgSave asks for the same as [Client.Save], in the background. Legacy command,
+// kept for compatibility: ferricstore2 does not support it.
 //
 //	err := client.BgSave(ctx) // nothing starts
 func (c *Client) BgSave(ctx context.Context) error {
 	return c.typedExpectedStatus(ctx, "Background saving started", "BGSAVE")
 }
 
-// LastSave returns a time in seconds since 1970. FerricStore stores every write
-// at once and has no separate save, so this is about when the server started,
-// and says nothing about your data.
+// LastSave returns the time of the last save, in seconds since 1970. Legacy
+// command, kept for compatibility: ferricstore2 does not support it.
 //
 //	seconds, err := client.LastSave(ctx)
 //	if err != nil {
@@ -348,7 +354,8 @@ func (c *Client) LastSave(ctx context.Context) (int64, error) {
 
 // Memory sends a MEMORY subcommand. "USAGE" with a key returns about how many
 // bytes that key takes, and nil when it is missing; "STATS" returns totals as
-// name, value, name, value. Needs the FerricStore (Elixir) server.
+// name, value, name, value. Legacy command, kept for compatibility:
+// ferricstore2 does not support it.
 //
 //	size, err := client.Memory(ctx, "USAGE", "report:2026-12")
 //	if err != nil {
@@ -360,8 +367,8 @@ func (c *Client) Memory(ctx context.Context, args ...any) (any, error) {
 	return c.typedReply(ctx, command...)
 }
 
-// Module sends a MODULE subcommand. FerricStore has no modules, so "LIST"
-// returns an empty list and the rest are errors.
+// Module sends a MODULE subcommand. Legacy command, kept for compatibility:
+// ferricstore2 does not support it.
 //
 //	modules, err := client.Module(ctx, "LIST")
 func (c *Client) Module(ctx context.Context, args ...any) (any, error) {
@@ -372,8 +379,8 @@ func (c *Client) Module(ctx context.Context, args ...any) (any, error) {
 // FerricStoreDoctor runs the server's own diagnosis: "CHECK" looks at the
 // storage, and "CHECK", "SCOPE" with BITCASK, BLOB_REFS or FLOW_LMDB at one
 // part. Longer jobs run in the background: "START", "CHECK" returns a "job_id",
-// which "STATUS" and "CANCEL" take, and "LIST" shows all. Needs the FerricStore
-// (Elixir) server and an administrator.
+// which "STATUS" and "CANCEL" take, and "LIST" shows all. Legacy command, kept
+// for compatibility: ferricstore2 does not support it.
 //
 //	report, err := client.FerricStoreDoctor(ctx, "CHECK")
 //	if err != nil {

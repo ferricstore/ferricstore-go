@@ -1,5 +1,5 @@
 // Package ferricstore hands out work that must not get lost, and is the Go
-// client of the FerricStore and ferricstore2 servers.
+// client of the ferricstore2 server.
 //
 // Use it when something has to be done after a request was answered, takes
 // several steps, or has to survive a crash: send a mail, encode a video, charge
@@ -46,8 +46,9 @@
 //   - [Workflow] and [WorkflowWorker] are for work of several steps, each a
 //     state with a handler that says where to go next.
 //   - [Codec] turns payloads into bytes. Use [JSONCodec] for maps and structs.
-//   - [KeyValueStore], [HashStore] and the other stores hold ordinary data: a
-//     cache, a counter, a leaderboard. They need the FerricStore server.
+//   - [KeyValueStore], [HashStore] and the other stores hold ordinary data.
+//     They are legacy, kept for compatibility: ferricstore2 does not support
+//     them.
 //
 // # More than queues
 //
@@ -62,12 +63,11 @@
 //   - Get jobs the moment they are due with [Client.OpenPushSubscription].
 //   - List, count and look back with [Client.FlowQuery] and [Client.History].
 //
-// # Two servers
+// # The server
 //
-// FerricStore has Flows and key-value stores. ferricstore2 has only Flows, and
-// also [QueueWorkerHandle.Drain], [Client.Release] and push subscriptions; it
-// can run as a child process of your program. The comments say where a feature
-// needs one of them or a certain version.
+// The package works with ferricstore2, which has Flows and no key-value data. It
+// runs as a server, or as a child process of your program. The comments say
+// where a feature needs a certain version.
 //
 // # Errors
 //

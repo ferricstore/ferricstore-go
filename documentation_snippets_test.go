@@ -48,13 +48,14 @@ func encodeVideo(context.Context, any) (string, error) { return "", nil }
 func chargeCard(context.Context, any) (string, error)  { return "", nil }
 func sendEmail(context.Context, any) error              { return nil }
 func handle(any)                                        {}
+func startNode(*testing.T, ...string) *ferricstore.Client { return nil }
 `
 
 // documentationImports are the standard packages a short example may use.
 var documentationImports = []string{
 	"bytes", "context", "crypto/tls", "crypto/x509", "encoding/json", "errors", "fmt",
 	"io", "log/slog", "math", "net", "net/http", "net/url", "os", "os/signal", "slices", "strconv",
-	"strings", "sync", "syscall", "time",
+	"strings", "sync", "syscall", "testing", "time",
 }
 
 type documentationSnippet struct {

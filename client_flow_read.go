@@ -251,8 +251,8 @@ func appendReadOptions(args *[]any, opt ReadOptions) {
 //	fmt.Println(info["queued"], "waiting,", info["failed"], "failed")
 //
 // An empty partitionKey counts the Flows that were created without one.
-// includeCold and consistentProjection are for FerricStore and may be nil; see
-// [ReadOptions].
+// includeCold and consistentProjection may be nil: they are kept for
+// compatibility, and ferricstore2 ignores them.
 func (c *Client) Info(ctx context.Context, flowType, partitionKey string, includeCold, consistentProjection *bool) (map[string]any, error) {
 	if err := validatePublicFlowType("flow type", flowType); err != nil {
 		return nil, err

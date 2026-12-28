@@ -21,7 +21,7 @@ import "context"
 // bytes only; use [JSONCodec] for maps, structs and numbers. A key is up to
 // 65,535 bytes long. A write is stored safely before the call returns.
 //
-// Needs the FerricStore (Elixir) server; ferricstore2 has only Flows.
+// Legacy command, kept for compatibility: ferricstore2 does not support it.
 type KeyValueStore struct{ client *Client }
 
 // keyValueBulkExecutor lets the built-in transports consume typed key slices
@@ -284,8 +284,8 @@ func (s *KeyValueStore) TTL(ctx context.Context, key string) (int64, error) {
 //	}
 //	fmt.Println(len(items), "different items")
 //
-// Values go through the codec of the client; field names do not. Needs the
-// FerricStore (Elixir) server; ferricstore2 has only Flows.
+// Values go through the codec of the client; field names do not. Legacy
+// command, kept for compatibility: ferricstore2 does not support it.
 type HashStore struct{ client *Client }
 
 // Set writes one field and returns 1 when the field is new and 0 when it was
@@ -382,8 +382,8 @@ func (s *HashStore) Del(ctx context.Context, key string, fields ...string) (int6
 // A value that a consumer has taken is gone when the consumer crashes. For work
 // that must be finished use a [Queue] instead.
 //
-// Values go through the codec of the client. Needs the FerricStore (Elixir)
-// server; ferricstore2 has only Flows.
+// Values go through the codec of the client. Legacy command, kept for
+// compatibility: ferricstore2 does not support it.
 type ListStore struct{ client *Client }
 
 // LPush adds values at the front and returns the new length. With several
@@ -462,8 +462,8 @@ func (s *ListStore) Range(ctx context.Context, key string, start, stop int64) ([
 //	tagged, err := tags.IsMember(ctx, "tags:post-9", "go") // true
 //
 // Members go through the codec of the client, and two are the same when their
-// stored bytes are. Needs the FerricStore (Elixir) server; ferricstore2 has
-// only Flows.
+// stored bytes are. Legacy command, kept for compatibility: ferricstore2 does
+// not support it.
 type SetStore struct{ client *Client }
 
 // Add puts members into the set and returns how many are new.
@@ -536,8 +536,8 @@ type ZAddMember struct {
 //	top, err := board.RevRange(ctx, "board:december", 0, 9) // the ten best
 //
 // Members with the same score are sorted by name. For work that is due at a
-// time use a Flow with a run time instead. Needs the FerricStore (Elixir)
-// server; ferricstore2 has only Flows.
+// time use a Flow with a run time instead. Legacy command, kept for
+// compatibility: ferricstore2 does not support it.
 type SortedSetStore struct{ client *Client }
 
 // Add sets the scores of members and returns how many are new. A member that

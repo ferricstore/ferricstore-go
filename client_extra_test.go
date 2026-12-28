@@ -338,7 +338,7 @@ func TestLegacyTelemetryFlowMethodsAreDeprecated(t *testing.T) {
 			wantDocContains: []string{"FERRICSTORE.TELEMETRY", "FLOW_QUERY"},
 			wantDeprecatedTerms: []string{
 				"FERRICSTORE.TELEMETRY",
-				"Elixir-only",
+				"do not support",
 				"ferricstore2",
 				"embedded",
 				"FlowQuery",
@@ -352,7 +352,7 @@ func TestLegacyTelemetryFlowMethodsAreDeprecated(t *testing.T) {
 			wantDocContains: []string{"FERRICSTORE.TELEMETRY", "FLOW_HISTORY"},
 			wantDeprecatedTerms: []string{
 				"FERRICSTORE.TELEMETRY",
-				"Elixir-only",
+				"do not support",
 				"ferricstore2",
 				"embedded",
 				"History",

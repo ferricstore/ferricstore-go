@@ -42,7 +42,11 @@ type rules struct {
 	results *results
 	// mates are other workflows of the same type: another program, or another
 	// value, may handle the other states.
-	mates        []*workflow
+	mates []*workflow
+	// starters are the workflows of this type without handlers, and begins the
+	// calls that start Flows of it without a workflow.
+	starters     []*workflow
+	begins       []begin
 	readings     []*reading
 	handled      map[string]bool
 	edges        []edge
@@ -68,6 +72,16 @@ func newRules(all *flows, flow *workflow, readings map[*workflow]*reading, exter
 			r.handled[state] = true
 		}
 	}
+	for _, starter := range all.starters {
+		if flow.flowType != "" && starter.flowType == flow.flowType {
+			r.starters = append(r.starters, starter)
+		}
+	}
+	for _, each := range all.begins {
+		if each.flowType == flow.flowType {
+			r.begins = append(r.begins, each)
+		}
+	}
 	r.edges = r.allEdges()
 	for _, state := range external {
 		r.external[state] = true
@@ -77,12 +91,22 @@ func newRules(all *flows, flow *workflow, readings map[*workflow]*reading, exter
 			r.external[each.target] = true
 		}
 	}
-	if flow.first != nil && r.isMarkedExternal(flow.place) {
-		for _, state := range flow.first.texts {
+	r.markExternal(flow.first, flow.place)
+	for _, starter := range r.starters {
+		r.markExternal(starter.first, starter.place)
+	}
+	for _, each := range r.begins {
+		r.markExternal(each.states, each.place)
+	}
+	return r
+}
+
+func (r *rules) markExternal(states *names, where place) {
+	if states != nil && r.isMarkedExternal(where) {
+		for _, state := range states.texts {
 			r.external[state] = true
 		}
 	}
-	return r
 }
 
 func (r *rules) family() []*workflow { return append([]*workflow{r.flow}, r.mates...) }

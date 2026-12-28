@@ -21,8 +21,8 @@ import (
 // It returns false when the value differs and when the key is missing. Both
 // values go through the codec, and the stored bytes must match exactly; with
 // [JSONCodec] a struct whose fields are in another order is a different value.
-// ex sets a time to live in seconds; nil keeps the one the key has. Needs the
-// FerricStore (Elixir) server.
+// ex sets a time to live in seconds; nil keeps the one the key has. Legacy
+// command, kept for compatibility: ferricstore2 does not support it.
 func (c *Client) CAS(ctx context.Context, key string, expected, value any, ex *int64) (bool, error) {
 	if ex != nil {
 		if err := validateNativeTTLSecondsV080("CAS", *ex); err != nil {
@@ -56,7 +56,8 @@ func (c *Client) CAS(ctx context.Context, key string, expected, value any, ex *i
 // A lock held by somebody else is an error whose text contains "lock is held by
 // another owner", not false. The lock can end while the work still runs: call
 // [Client.ExtendLock] in time, or use a Flow, whose fencing token refuses a
-// late result. Needs the FerricStore (Elixir) server.
+// late result. Legacy command, kept for compatibility: ferricstore2 does not
+// support it.
 func (c *Client) Lock(ctx context.Context, key, owner string, ttlMS int64) (bool, error) {
 	if err := validateNativeTTLMSV080("LOCK", ttlMS, false); err != nil {
 		return false, err
@@ -111,8 +112,8 @@ func (c *Client) ExtendLock(ctx context.Context, key, owner string, ttlMS int64)
 //	}
 //
 // Denied events are not counted. All three numbers must be above 0. For work
-// that should wait instead of failing, see [Client.LimitLease]. Needs the
-// FerricStore (Elixir) server.
+// that should wait instead of failing, see [Client.LimitLease]. Legacy command,
+// kept for compatibility: ferricstore2 does not support it.
 func (c *Client) RateLimitAdd(ctx context.Context, key string, windowMS, max, count int64) (RateLimitResult, error) {
 	if err := validateNativeWindowMSV080(windowMS); err != nil {
 		return RateLimitResult{}, err
@@ -194,7 +195,8 @@ func validateRateLimitOutcome(status string, resultCount, remaining, maximum, in
 
 // KeyInfo tells how one key is stored: its type, size, time to live, and
 // whether its value is in memory. Use it to find out why a read is slow or a
-// value is still there. Needs the FerricStore (Elixir) server.
+// value is still there. Legacy command, kept for compatibility: ferricstore2
+// does not support it.
 //
 //	info, err := client.KeyInfo(ctx, "report:2026-12")
 //	if err != nil {

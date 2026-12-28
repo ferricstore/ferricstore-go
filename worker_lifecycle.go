@@ -111,9 +111,7 @@ func (h *QueueWorkerHandle) Stop() {
 //	fmt.Println(totals.Released, "handed back")
 //
 // Start the worker with a context that the shutdown signal does not cancel, or
-// there is nothing left to drain. It needs ferricstore2 0.2.11 or newer;
-// FerricStore refuses to take Flows back, and they wait for the end of their
-// lease.
+// there is nothing left to drain. It needs ferricstore2 0.2.11 or newer.
 func (h *QueueWorkerHandle) Drain(opt DrainOptions) (QueueWorkerResult, error) {
 	if err := h.drain.run(opt, h.done); err != nil {
 		return h.Stats(), err

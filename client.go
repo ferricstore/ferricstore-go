@@ -192,10 +192,11 @@ func WithNativeOptions(opts ...NativeOption) ClientOption {
 	}
 }
 
-// Client talks to one FerricStore or ferricstore2 server, or to a cluster of
-// them. Its own methods are the Flow commands, such as [Client.Create],
-// [Client.ClaimJobs] and [Client.Complete]; methods such as [Client.KV] and
-// [Client.Hash] return helpers for the key-value commands of FerricStore.
+// Client talks to one ferricstore2 server, or to a cluster of them. Its own
+// methods are the Flow commands, such as [Client.Create], [Client.ClaimJobs]
+// and [Client.Complete]; methods such as [Client.KV] and [Client.Hash] return
+// helpers for key-value commands, which are kept for compatibility and which
+// ferricstore2 does not support.
 //
 // Create one client when the process starts, share it between all goroutines,
 // and close it at the end. It holds one connection, on which many calls run at

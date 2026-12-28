@@ -82,14 +82,6 @@ type mention struct {
 	file     *sourceFile
 }
 
-// start is a call that makes a Flow.
-type start struct {
-	flow            *workflow
-	flowType        string
-	namesAState     bool
-	namesAPartition bool
-}
-
 // retryRule is where a Flow goes when its last attempt failed.
 type retryRule struct {
 	flow     *workflow
@@ -102,12 +94,15 @@ type retryRule struct {
 
 // flows is everything that the code says about workflows.
 type flows struct {
-	program    *program
-	workflows  []*workflow
-	signals    []signal
-	claimed    []mention
-	entered    []mention
-	starts     []start
+	program   *program
+	workflows []*workflow
+	signals   []signal
+	claimed   []mention
+	entered   []mention
+	starts    []start
+	// starters have no handlers: a program makes one to start Flows with it.
+	starters   []*workflow
+	begins     []begin
 	childTypes map[string]bool
 	rules      []retryRule
 }
@@ -141,6 +136,7 @@ func findFlows(p *program) *flows {
 	}
 	for _, flow := range f.order {
 		if len(flow.handlers) == 0 && len(flow.unread) == 0 {
+			f.flows.starters = append(f.flows.starters, flow)
 			continue
 		}
 		for state := range flow.handlers {
@@ -376,14 +372,14 @@ func (f *finder) other(call *ast.CallExpr) {
 	case "Client.Signal", "Client.FlowSignal":
 		f.signal(call, argumentAt(1))
 	case "Client.Create", "Client.Enqueue", "Client.CreateMany", "Client.EnqueueMany":
-		f.start(argumentAt(1), "State", nil)
+		f.start(call, argumentAt(1), "State")
 	case "Client.ScheduleCreate":
 		f.schedule(call, f.setting(argumentAt(2), "Target"))
 	case "Client.StartAndClaim":
-		f.start(argumentAt(1), "InitialState", nil)
+		f.start(call, argumentAt(1), "InitialState")
 	case "Workflow.Start":
 		for _, flow := range f.workflowsOf(argumentAt(-1)) {
-			f.start(argumentAt(3), "", flow)
+			f.flows.starts = append(f.flows.starts, start{flow: flow, namesAPartition: f.namesAPartition(argumentAt(3))})
 		}
 	case "Client.ClaimDue", "Client.ClaimJobs", "Client.Reclaim", "Client.ReclaimJobs":
 		f.claim(call, argumentAt(1))
@@ -458,40 +454,6 @@ func (p *program) textsOf(of setting) *names {
 	return all
 }
 
-func (f *finder) start(options value, stateField string, flow *workflow) {
-	found := start{flow: flow, flowType: f.text(f.setting(options, "Type"))}
-	partition := f.setting(options, "PartitionKey")
-	found.namesAPartition = len(partition.values) > 0 && f.text(partition) == "" || f.text(partition) != ""
-	if stateField != "" {
-		state := f.setting(options, stateField)
-		found.namesAState = !state.empty()
-		if !state.empty() {
-			f.mention(&f.flows.entered, options.expr, found.flowType, f.textsOf(state))
-		} else if found.flowType != "" {
-			f.mention(&f.flows.entered, options.expr, found.flowType, &names{[]string{firstState}, true})
-		}
-	}
-	f.flows.starts = append(f.flows.starts, found)
-}
-
-// schedule reads the Flow that a schedule makes each time. It knows no workflow,
-// so without a state the Flow starts in "queued".
-func (f *finder) schedule(call *ast.CallExpr, target setting) {
-	if target.open {
-		f.mention(&f.flows.entered, call, "", nil)
-	}
-	for _, table := range target.values {
-		flowType, state := f.text(f.entry(table, "type")), f.entry(table, "state")
-		states := &names{[]string{firstState}, true}
-		if !state.empty() {
-			states = f.textsOf(state)
-		}
-		f.mention(&f.flows.entered, call, flowType, states)
-		partition := !f.entry(table, "partition_key").empty()
-		f.flows.starts = append(f.flows.starts, start{flowType: flowType, namesAState: true, namesAPartition: partition})
-	}
-}
-
 func (f *finder) claim(call *ast.CallExpr, options value) {
 	flowType := f.text(f.setting(options, "Type"))
 	one, many := f.setting(options, "State"), f.setting(options, "States")
@@ -532,6 +494,7 @@ func (f *finder) literal(literal *ast.CompositeLit) {
 			f.flows.childTypes[flowType] = flowType != ""
 		} else {
 			f.mention(&f.flows.entered, literal, flowType, f.textsOf(state))
+			f.begin(literal, flowType, f.textsOf(state), true, true)
 		}
 	case "RetryPolicy":
 		f.enter(literal, f.setting(given, "ExhaustedTo"))

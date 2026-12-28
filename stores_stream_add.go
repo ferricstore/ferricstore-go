@@ -23,7 +23,7 @@ import (
 // no deadlines and no states; when you need those, use a [Queue].
 //
 // Field values go through the codec of the client; IDs and field names do not.
-// Needs the FerricStore (Elixir) server; ferricstore2 has only Flows.
+// Legacy command, kept for compatibility: ferricstore2 does not support it.
 type StreamStore struct{ client *Client }
 
 // StreamAddOptions limits the length of a stream while adding to it. MaxLen and

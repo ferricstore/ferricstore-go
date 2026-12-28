@@ -252,10 +252,9 @@ func (c *Client) appendNamedCounts(args *[]any, values map[string]any, refs map[
 //	})
 //
 // A Flow in another state gives "ERR flow state mismatch", and one that does
-// not exist "ERR flow not found". When the provider calls twice, ferricstore2
-// answers the second call like the first; FerricStore answers a repeated signal
-// that moved the Flow with "ERR flow state mismatch", so look at the state
-// before you treat that as a failure.
+// not exist "ERR flow not found". When the provider calls twice with one
+// IdempotencyKey, the server answers the second call like the first and changes
+// nothing.
 func (c *Client) Signal(ctx context.Context, opt SignalOptions) (any, error) {
 	if err := validateSignalOptions(opt); err != nil {
 		return nil, err

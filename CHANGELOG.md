@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- `ferricstore-check` finds a wrong first state in the program that starts the Flows, also
+  when the handlers are in another package: `client.Create` with `State: "chrage"`, and a
+  workflow whose first state has no handler, are FLOW002. Before, nothing was said.
+- `ferricstore-check` no longer reports errors in correct code. It follows `goto`, an
+  outcome that a function inside the handler or a `defer` sets, and an outcome that went
+  through a type assertion. What comes out of a channel is a `?` under `not checked`;
+  before, the state counted as one that goes on for ever.
+- Add a guide to [testing](docs/testing.md) a queue or a workflow, with a node that the test
+  starts by itself.
+- Comments say which commands `ferricstore2` does not support, in place of describing two
+  servers. [Troubleshooting](docs/troubleshooting.md) has the exact texts of "is not
+  supported by this server", and [Configuration](docs/configuration.md) says when HTTP
+  needs `WithHTTPBasicAuth`.
+
 ## 0.22.0 - 2026-12-27
 
 - Add `ferricstore-check`, a command that finds mistakes in workflow code before it runs:

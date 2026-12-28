@@ -22,6 +22,7 @@ field is in the [API reference](https://pkg.go.dev/github.com/ferricstore/ferric
 | [Children and fan-out](children.md) | split work into parts that run at the same time, and join them again |
 | [Signals](signals.md) | wait for a payment, a person or a webhook without keeping a worker busy |
 | [Schedules](schedules.md) | start work every night, every minute, or once next Tuesday |
+| [Testing](testing.md) | test a queue or a workflow against a real server, without waiting |
 | [Check a workflow](check.md) | find a state without a handler, or work that may be done twice, before you run it |
 | [Push subscriptions](push.md) | get jobs the moment they are due, with the least waiting |
 

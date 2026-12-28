@@ -13,8 +13,8 @@ import (
 // [Client.Transaction]. It owns a connection of its own state until Exec or
 // Discard, so always end it, best with a deferred Discard.
 //
-// Needs the FerricStore (Elixir) server; ferricstore2 has only Flows. Flow
-// commands, streams, probabilistic structures, blocking list commands and
+// Legacy command, kept for compatibility: ferricstore2 does not support it.
+// Flow commands, streams, probabilistic structures, blocking list commands and
 // pub/sub are not allowed inside.
 type Transaction struct {
 	session  commandSession
