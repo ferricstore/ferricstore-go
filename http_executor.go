@@ -90,11 +90,13 @@ type HTTPExecutor struct {
 	secure  bool
 	opts    httpOptions
 
-	mu        sync.RWMutex
-	client    *http.Client
-	transport *http.Transport
-	configErr error
-	closed    bool
+	mu          sync.RWMutex
+	client      *http.Client
+	transport   *http.Transport
+	configErr   error
+	closed      bool
+	clockMu     sync.Mutex
+	serverClock serverClockObservation
 }
 
 // NewHTTPExecutorFromURL returns an executor for an http:// or https:// URL,
@@ -335,6 +337,7 @@ func (e *HTTPExecutor) executeBatch(
 		}
 	}
 	defer func() { _ = response.Body.Close() }()
+	e.recordServerDate(response.Header.Get("Date"))
 	decoded, err := readHTTPResponse(response, options.MaxResponseBytes, requestContext)
 	if err != nil {
 		if isHTTPTransportError(err) {

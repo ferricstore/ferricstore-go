@@ -7,10 +7,10 @@ minutes: a server, a program that adds a job, and a worker that does it.
 
 ## 1. Start a server
 
-Download and start `ferricstore2` (`v0.2.15`):
+Download and start `ferricstore2` (`v0.2.17`):
 
 ```bash
-VERSION=0.2.15 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
+VERSION=0.2.17 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
 curl -L https://github.com/ferricstore/ferricstore2/releases/download/v$VERSION/ferricstore2-v$VERSION-$PLATFORM.tar.gz | tar -xz
 ./ferricstore2-v$VERSION-$PLATFORM/ferricstore2 --data-dir ./flows
 ```

@@ -238,6 +238,18 @@ type WorkerOptions struct {
 	// milliseconds longer than a preferred one goes first after all. 0 means
 	// 60,000.
 	PreferWindowMS int64
+	// OnLoginExpiring is called once when a self-renewing temporary login
+	// reaches its MAX ceiling or is revoked or expired and the worker begins
+	// draining its held Flows. Leave nil if you do not need a notification; the
+	// worker still drains cleanly on its own.
+	//
+	//	options := ferricstore.WorkerOptions{
+	//		OnLoginExpiring: func(event ferricstore.LoginExpiringEvent) {
+	//			slog.Info("worker login expiring", "username", event.Username, "reason", event.Reason)
+	//		},
+	//	}
+	//	_ = options
+	OnLoginExpiring func(LoginExpiringEvent)
 }
 
 func snapshotWorkerOptions(opts WorkerOptions) WorkerOptions {
@@ -311,11 +323,11 @@ type QueueWorker struct {
 // had their turn. A Flow that another worker took over is no error, but counted
 // as Lost.
 func (w *QueueWorker) RunOnce(ctx context.Context) (QueueWorkerResult, error) {
-	result, done := w.runOnce(ctx, nil)
+	result, done := w.runOnce(ctx, nil, nil)
 	return result, done.err
 }
 
-func (w *QueueWorker) runOnce(ctx context.Context, drain *workerDrain) (QueueWorkerResult, turn) {
+func (w *QueueWorker) runOnce(ctx context.Context, drain *workerDrain, login *workerLoginKeeper) (QueueWorkerResult, turn) {
 	if w.Handler == nil {
 		return QueueWorkerResult{}, turn{err: errors.New("queue worker handler is nil")}
 	}
@@ -330,6 +342,7 @@ func (w *QueueWorker) runOnce(ctx context.Context, drain *workerDrain) (QueueWor
 	if err != nil || len(jobs) == 0 {
 		return result, turn{err: err}
 	}
+	login.observeClaimedFlows(jobs, opts.leaseMS())
 	var settled settlement
 	var mu sync.Mutex
 	successfulJobs := make(chan ClaimedItem, len(jobs))

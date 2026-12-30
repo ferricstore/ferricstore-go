@@ -6,8 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -217,6 +220,169 @@ func TestIntegrationClusterTopologyRoutingAndFailover(t *testing.T) {
 	if completed == nil || completed.State != "completed" {
 		t.Fatalf("post-failover completed Flow = %#v", completed)
 	}
+}
+
+func TestIntegrationClusterTemporaryLoginsAndSelfRenewal(t *testing.T) {
+	if os.Getenv("FERRICSTORE_CLUSTER_TEST") != "1" {
+		t.Skip("cluster integration is run by scripts/integration-cluster.sh")
+	}
+	urls, nodes := clusterURLs(t), clusterNodes(t)
+	topology := newClusterTopology(t, urls, CrossShardWriteReject)
+	defer topology.Close()
+	waitForCluster(t, 10*time.Second, topology.RefreshTopology)
+
+	route, err := topology.Route("cluster-temp-login-probe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	followerIdx := -1
+	for idx, node := range nodes {
+		if node != route.LeaderNode {
+			followerIdx = idx
+			break
+		}
+	}
+	if followerIdx < 0 {
+		t.Fatalf("could not identify a follower distinct from %q in %v", route.LeaderNode, nodes)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+
+	// Exercise ACL ISSUE / ISSUED / RENEW / REVOKE directly on a follower node (ADR-064 Decision 7).
+	follower := clusterDirectClient(t, urls[followerIdx])
+	defer follower.Close()
+
+	runID := integrationSuffix("cluster-tl")
+	flowType := "cluster-tl-" + runID
+	partition := "cluster:tl:" + runID
+
+	probeLogin, err := follower.IssueTemporaryLogin(ctx, IssueTemporaryLoginOptions{
+		TTLSeconds: 60,
+		MaxSeconds: 120,
+		Name:       "follower",
+		Types:      []string{flowType},
+		Rules:      []string{"~" + partition, "+@worker"},
+	})
+	if err != nil {
+		t.Fatalf("follower IssueTemporaryLogin: %v", err)
+	}
+	listed, err := follower.ListTemporaryLogins(ctx, nil)
+	if err != nil {
+		t.Fatalf("follower ListTemporaryLogins: %v", err)
+	}
+	found := false
+	for _, entry := range listed {
+		if entry.Username == probeLogin.Username {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("follower ListTemporaryLogins did not include %q", probeLogin.Username)
+	}
+	if _, err := follower.RenewTemporaryLogin(ctx, probeLogin.Username, 90); err != nil {
+		t.Fatalf("follower RenewTemporaryLogin: %v", err)
+	}
+	revoked, err := follower.RevokeTemporaryLogins(ctx, RevokeTemporaryLoginsOptions{Usernames: []string{probeLogin.Username}})
+	if err != nil || revoked != 1 {
+		t.Fatalf("follower RevokeTemporaryLogins = %d, %v; want 1", revoked, err)
+	}
+
+	// Issue a short-lived self-renewable login via the follower and run a TopologyClient QueueWorker
+	// seeded with follower URLs first.
+	workerLogin, err := follower.IssueTemporaryLogin(ctx, IssueTemporaryLoginOptions{
+		TTLSeconds: 2,
+		MaxSeconds: 6,
+		Name:       "cw",
+		Types:      []string{flowType},
+		Rules:      []string{"~" + partition, "+@worker"},
+	})
+	if err != nil {
+		t.Fatalf("follower IssueTemporaryLogin (worker): %v", err)
+	}
+	defer func() {
+		_, _ = follower.RevokeTemporaryLogins(context.Background(), RevokeTemporaryLoginsOptions{Usernames: []string{workerLogin.Username}})
+	}()
+
+	// Put follower URLs first, leader last, with credentials embedded in seed URLs.
+	orderedURLs := make([]string, 0, len(urls))
+	for idx, raw := range urls {
+		if idx != followerIdx {
+			continue
+		}
+		orderedURLs = append(orderedURLs, withURLCredentials(t, raw, workerLogin.Username, workerLogin.Password))
+	}
+	for idx, raw := range urls {
+		if idx == followerIdx {
+			continue
+		}
+		orderedURLs = append(orderedURLs, withURLCredentials(t, raw, workerLogin.Username, workerLogin.Password))
+	}
+
+	workerClient, err := NewTopologyClientFromURLs(
+		orderedURLs,
+		WithTopologyEndpointPolicy(EndpointPolicyNone),
+		WithTopologyNativeOptions(WithNativeTimeout(5*time.Second), WithNativeHeartbeat(0, 0)),
+		WithTopologyClientOptions(WithCodec(JSONCodec{})),
+	)
+	if err != nil {
+		t.Fatalf("NewTopologyClientFromURLs: %v", err)
+	}
+	defer workerClient.Close()
+
+	adminClient := NewClientWithExecutor(topology, WithCodec(JSONCodec{}))
+	var completed atomic.Int32
+	expiringCh := make(chan LoginExpiringEvent, 1)
+	handle := NewQueueClient(workerClient).Queue(flowType).Worker("cluster-w1", func(context.Context, FlowRecord) error {
+		completed.Add(1)
+		return nil
+	}, WorkerOptions{
+		PartitionKey: partition,
+		OnLoginExpiring: func(ev LoginExpiringEvent) {
+			select {
+			case expiringCh <- ev:
+			default:
+			}
+		},
+	}).Start(ctx, 100*time.Millisecond)
+
+	if _, err := adminClient.Create(ctx, CreateOptions{ID: "c1:" + runID, Type: flowType, PartitionKey: partition}); err != nil {
+		handle.Stop()
+		t.Fatal(err)
+	}
+	waitForIntegrationCondition(t, 5*time.Second, "cluster job 1", func() bool { return completed.Load() >= 1 })
+
+	// Sleep 3s (past original 2s TTL!) and verify cluster worker self-renewed and handles job 2.
+	time.Sleep(3 * time.Second)
+	if _, err := adminClient.Create(ctx, CreateOptions{ID: "c2:" + runID, Type: flowType, PartitionKey: partition}); err != nil {
+		handle.Stop()
+		t.Fatal(err)
+	}
+	waitForIntegrationCondition(t, 5*time.Second, "cluster job 2 past TTL", func() bool { return completed.Load() >= 2 })
+
+	select {
+	case ev := <-expiringCh:
+		if ev.Username != workerLogin.Username || ev.Reason != "max_lifetime_reached" {
+			t.Fatalf("unexpected cluster LoginExpiringEvent: %+v", ev)
+		}
+	case <-time.After(15 * time.Second):
+		handle.Stop()
+		t.Fatal("timed out waiting for cluster worker OnLoginExpiring")
+	}
+	if _, err := handle.Join(); err != nil {
+		t.Fatalf("cluster worker Join = %v, want nil", err)
+	}
+}
+
+func withURLCredentials(t *testing.T, rawURL, username, password string) string {
+	t.Helper()
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed.User = url.UserPassword(username, password)
+	return strings.TrimRight(parsed.String(), "/")
 }
 
 func signalClusterNode(t *testing.T, node string, pid int, sig syscall.Signal) {

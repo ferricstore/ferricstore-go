@@ -89,7 +89,7 @@ jobs:
       - run: go test ./cmd/dbos-style-benchmark
 
   integration:
-    name: Integration ferricstore2 v0.2.15
+    name: Integration ferricstore2 v0.2.17
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -105,7 +105,7 @@ jobs:
         run: ./scripts/integration-cluster.sh
 
   http-integration:
-    name: TLS HTTP/1.1 integration (ferricstore2 v0.2.15)
+    name: TLS HTTP/1.1 integration (ferricstore2 v0.2.17)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

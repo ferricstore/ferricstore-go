@@ -15,10 +15,10 @@ until when, what failed and when to try again, and the whole history of it.
 
 ## A worker in one minute
 
-Start `ferricstore2` (`v0.2.15`), on `127.0.0.1:6388`:
+Start `ferricstore2` (`v0.2.17`), on `127.0.0.1:6388`:
 
 ```bash
-VERSION=0.2.15 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
+VERSION=0.2.17 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
 curl -L https://github.com/ferricstore/ferricstore2/releases/download/v$VERSION/ferricstore2-v$VERSION-$PLATFORM.tar.gz | tar -xz
 ./ferricstore2-v$VERSION-$PLATFORM/ferricstore2 --data-dir ./flows
 ```
@@ -93,6 +93,7 @@ service.
 | jobs the moment they are due | [Push subscriptions](docs/push.md) |
 | to list and count Flows, or see what happened to one | [Queries](docs/queries.md), [History](docs/history.md) |
 | TLS, passwords, HTTP, a cluster | [Connections and configuration](docs/configuration.md) |
+| short-lived worker logins and zero-config self-renewal | [Security and temporary logins](docs/security.md) |
 | no server at all, for a desktop program | [An embedded node](docs/embedded.md) |
 | to run it for real | [Production](docs/production.md), [Troubleshooting](docs/troubleshooting.md) |
 
@@ -101,11 +102,11 @@ partition and lease in ten minutes.
 
 ## Server
 
-Go SDK 0.22.0 targets `ferricstore2` v0.2.15, the Rust workflow server. It ships
+Go SDK 0.22.0 targets `ferricstore2` v0.2.17, the Rust workflow server. It ships
 as one binary with Flows, durable steps, children, signals, schedules,
 governance, FQL queries, forks, release/drain, preferred partitions, push
-subscriptions, and embedded child-process execution. See
-[Versions](docs/configuration.md#versions).
+subscriptions, temporary logins with worker self-renewal, and embedded
+child-process execution. See [Versions](docs/configuration.md#versions).
 
 ## Examples
 

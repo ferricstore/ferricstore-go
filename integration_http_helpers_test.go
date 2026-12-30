@@ -13,6 +13,14 @@ type integrationHTTPTrackingExecutor struct {
 
 func (*integrationHTTPTrackingExecutor) supportsNativeRequestContextArguments() {}
 
+func (e *integrationHTTPTrackingExecutor) configuredUsername() string {
+	return e.inner.configuredUsername()
+}
+
+func (e *integrationHTTPTrackingExecutor) latestServerClock() (serverClockObservation, bool) {
+	return e.inner.latestServerClock()
+}
+
 func (e *integrationHTTPTrackingExecutor) Do(ctx context.Context, args ...any) (any, error) {
 	value, err := e.inner.Do(ctx, args...)
 	if err == nil {

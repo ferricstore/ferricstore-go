@@ -127,4 +127,5 @@ fi
 unset FERRICSTORE_CLUSTER_READY
 
 export FERRICSTORE_CLUSTER_TEST=1
+run_go_test -tags=integration -run '^TestIntegrationClusterTemporaryLoginsAndSelfRenewal$' -timeout 120s .
 run_go_test -tags=integration -run '^TestIntegrationClusterTopologyRoutingAndFailover$' -timeout 120s .

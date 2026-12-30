@@ -504,11 +504,11 @@ type WorkflowWorker struct {
 // Flows. A Flow that another worker took over is no error either, but counted
 // as Lost.
 func (w *WorkflowWorker) RunOnce(ctx context.Context) (WorkflowWorkerResult, error) {
-	result, done := w.runOnce(ctx, nil)
+	result, done := w.runOnce(ctx, nil, nil)
 	return result, done.err
 }
 
-func (w *WorkflowWorker) runOnce(ctx context.Context, drain *workerDrain) (WorkflowWorkerResult, turn) {
+func (w *WorkflowWorker) runOnce(ctx context.Context, drain *workerDrain, login *workerLoginKeeper) (WorkflowWorkerResult, turn) {
 	if w.workflow.configurationErr != nil {
 		return WorkflowWorkerResult{}, turn{err: w.workflow.configurationErr}
 	}
@@ -540,6 +540,7 @@ func (w *WorkflowWorker) runOnce(ctx context.Context, drain *workerDrain) (Workf
 		if len(jobs) == 0 {
 			continue
 		}
+		login.observeClaimedFlows(jobs, opts.leaseMS())
 		batch, final := w.runBatch(ctx, drain, opts, stateName, jobs)
 		result.Applied += batch.Applied
 		result.Released += batch.Released
