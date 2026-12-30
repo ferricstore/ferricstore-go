@@ -7,6 +7,7 @@ import (
 	"math"
 	"net"
 	"sync"
+	"time"
 )
 
 // How a push subscription can end or fail to start.
@@ -45,6 +46,20 @@ type PushSubscriptionOptions struct {
 	InitialCredits int
 	// MaxBatch is the most jobs in one batch, 1 to 10,000.
 	MaxBatch int
+	// OnLoginExpiring is called once when a self-renewing temporary login
+	// reaches its MAX ceiling or is revoked or expired and the subscription
+	// stops receiving new jobs. Leave nil if you do not need a notification.
+	//
+	//	options := ferricstore.PushSubscriptionOptions{
+	//		Claim:          ferricstore.ClaimDueOptions{Type: "thumbnail", Worker: "gpu-1"},
+	//		InitialCredits: 20,
+	//		MaxBatch:       10,
+	//		OnLoginExpiring: func(event ferricstore.LoginExpiringEvent) {
+	//			slog.Info("push login expiring", "username", event.Username, "reason", event.Reason)
+	//		},
+	//	}
+	//	_ = options
+	OnLoginExpiring func(LoginExpiringEvent)
 }
 
 // FlowPushSubscription receives jobs that the server sends as soon as they are
@@ -58,12 +73,13 @@ type FlowPushSubscription struct {
 	layout   nativeCompactClaimLayout
 	maxBatch int
 
-	mu      sync.Mutex
-	batches [][]ClaimedItem
-	ended   bool
-	err     error
-	ready   chan struct{}
-	done    chan struct{}
+	mu          sync.Mutex
+	batches     [][]ClaimedItem
+	ended       bool
+	err         error
+	ready       chan struct{}
+	done        chan struct{}
+	loginKeeper *workerLoginKeeper
 }
 
 // OpenPushSubscription has the server send jobs as they become due, instead of
@@ -111,7 +127,15 @@ func (c *Client) OpenPushSubscription(ctx context.Context, opt PushSubscriptionO
 	}
 	leaseMS, _ := claimLeaseAndLimit(opt.Claim)
 	claim := compactClaimDuePayload(opt.Claim, leaseMS, opt.MaxBatch)
-	return native.openPushSubscription(ctx, claim, uint32(opt.InitialCredits), opt.MaxBatch)
+	sub, err := native.openPushSubscription(ctx, claim, uint32(opt.InitialCredits), opt.MaxBatch)
+	if err != nil {
+		return nil, err
+	}
+	if c.needsWorkerLoginKeeper() {
+		keeper := newWorkerLoginKeeper(c, c.configuredUsername(), opt.OnLoginExpiring, nil, sub.drainForLoginExpiry, loginKeeperConfig{})
+		sub.attachLoginKeeper(keeper)
+	}
+	return sub, nil
 }
 
 func validatePushSubscriptionOptions(opt PushSubscriptionOptions) error {
@@ -232,12 +256,19 @@ func (s *FlowPushSubscription) GrantCredits(ctx context.Context, credits int) er
 //	defer subscription.Close(context.Background()) // ctx may be cancelled by then
 func (s *FlowPushSubscription) Close(ctx context.Context) error {
 	s.mu.Lock()
+	keeper := s.loginKeeper
 	if s.ended {
 		s.mu.Unlock()
+		if keeper != nil && !keeper.isTriggered() {
+			keeper.stop()
+		}
 		return nil
 	}
 	s.mu.Unlock()
 	s.end(ErrFlowPushClosed)
+	if keeper != nil && !keeper.isTriggered() {
+		keeper.stop()
+	}
 	s.exec.push.remove(s.id)
 	_, err := s.exec.requestOnPushConnection(ctx, nativeOpFlowPushUnsubscribe, s.laneID, nativeFlowPushUnsubscribeBody(s.id), s.conn)
 	if isNativeReconnectableTransportError(err) {
@@ -245,6 +276,39 @@ func (s *FlowPushSubscription) Close(ctx context.Context) error {
 		return nil
 	}
 	return err
+}
+
+func (s *FlowPushSubscription) attachLoginKeeper(keeper *workerLoginKeeper) {
+	if keeper == nil {
+		return
+	}
+	s.mu.Lock()
+	ended := s.ended
+	if !ended {
+		s.loginKeeper = keeper
+	}
+	s.mu.Unlock()
+	if ended {
+		keeper.stop()
+		return
+	}
+	keeper.start()
+}
+
+func (s *FlowPushSubscription) drainForLoginExpiry() {
+	s.mu.Lock()
+	if s.ended {
+		s.mu.Unlock()
+		return
+	}
+	s.ended = true
+	s.err = ErrFlowPushClosed
+	close(s.done)
+	s.mu.Unlock()
+	s.exec.push.remove(s.id)
+	unsubCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, _ = s.exec.requestOnPushConnection(unsubCtx, nativeOpFlowPushUnsubscribe, s.laneID, nativeFlowPushUnsubscribeBody(s.id), s.conn)
 }
 
 func (s *FlowPushSubscription) endedErr() error {
@@ -276,13 +340,16 @@ func (s *FlowPushSubscription) deliver(jobs []ClaimedItem) error {
 
 func (s *FlowPushSubscription) end(err error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.ended {
+		s.mu.Unlock()
 		return
 	}
 	s.ended = true
 	s.err = err
+	keeper := s.loginKeeper
 	close(s.done)
+	s.mu.Unlock()
+	keeper.stopAsync()
 }
 
 func (s *FlowPushSubscription) signal() {

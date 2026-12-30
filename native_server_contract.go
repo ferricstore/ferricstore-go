@@ -50,6 +50,8 @@ type nativeHelloContract struct {
 	claimPreference      bool
 	events               map[string]struct{}
 	authRequired         bool
+	serverNowMs          int64
+	hasServerNowMs       bool
 }
 
 func defaultNativeHelloContract(configuredMaxResponseBytes int) nativeHelloContract {
@@ -106,6 +108,14 @@ func (e *NativeExecutor) applyHelloContractLocked(contract nativeHelloContract) 
 	e.compactPubSubPublish = contract.compactPubSubPublish
 	e.compactStreamXAdd = contract.compactStreamXAdd
 	e.claimPreference = contract.claimPreference
+	if contract.hasServerNowMs && contract.serverNowMs > 0 {
+		e.serverClock = serverClockObservation{
+			serverNowMs: contract.serverNowMs,
+			monoMs:      loginMonoNowMs(),
+			marginMs:    0,
+			valid:       true,
+		}
+	}
 	e.nextLane.Store(0)
 	e.flow = newNativeFlowController(
 		contract.connectionCredits,
@@ -136,6 +146,10 @@ func parseNativeHelloContract(value any, configuredMaxResponseBytes int) (native
 			return nativeHelloContract{}, errors.New("ferricstore native HELLO auth_required must be boolean")
 		}
 		contract.authRequired = required
+	}
+	if raw, ok := optionalNativeCapabilityInteger(hello, "server_now_ms", true); ok {
+		contract.serverNowMs = raw
+		contract.hasServerNowMs = true
 	}
 
 	rawCapabilities, exists := hello["capabilities"]

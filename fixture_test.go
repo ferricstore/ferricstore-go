@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-const pinnedFerricStore2Version = "v0.2.15"
+const pinnedFerricStore2Version = "v0.2.17"
 
 func TestEnsureFerricStore2ScriptPinsVersionAndChecksums(t *testing.T) {
 	const path = "scripts/ensure-ferricstore2.sh"
@@ -26,10 +26,10 @@ func TestEnsureFerricStore2ScriptPinsVersionAndChecksums(t *testing.T) {
 		"set -euo pipefail",
 		`version="` + pinnedFerricStore2Version + `"`,
 		"FERRICSTORE_BINARY",
-		"37864f9cf8dec43e931d04624c9edc54a7e101d4903fa6eb7cfab01432f4b28d",
-		"73c6ad5743bb9d234676bb400e32ca4fb057ee30ae1a4fdafb022389b0da961e",
-		"7caf21a2be2e09e9835d9aafe0f8ec8573987328b1c97f9ad93987b098742f6f",
-		"2576d1b453067dd47c78660c6e69a24f8ba109789d875fabe064433bf86aa061",
+		"44d339b9c078e80094b7c913dd74d457ba94ef4b19f0607218b28d474d3351b0",
+		"ff10e8c7c29c35ff45ce2760dbe4ab33f70991533d6970c02f02119c80bce3fb",
+		"9aa4dda45d706ce1f0cf7cc487d08b529b9eb5017b1b521f6f2a144377789746",
+		"82923f77740c5f6aa7a13191b7559825867390bcb6ce4857880547914438bf72",
 		"SHA-256 mismatch",
 	} {
 		if !strings.Contains(contents, required) {

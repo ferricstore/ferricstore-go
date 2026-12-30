@@ -129,6 +129,7 @@ handler returned:
 | `LeaseMS` | how long the jobs of a crashed worker wait for another one. Handlers may take longer: the worker extends the [lease](production.md#leases) | 30,000 |
 | `PartitionKey` | the partition to work on, or `"ANY"` for all of them | jobs added without a partition |
 | `ErrorPolicy` | what a handler's error means: `ErrorPolicyRetry`, `ErrorPolicyFail`, or `ErrorPolicyReturn` to stop the worker and hand you the error | `ErrorPolicyRetry` |
+| `OnLoginExpiring` | optional callback invoked once when a self-renewing [temporary login](security.md#zero-config-worker-self-renewal) reaches its `MAX` lifetime or is revoked and graceful drain begins | nil |
 
 There are three ways to run one:
 

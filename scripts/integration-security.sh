@@ -178,4 +178,4 @@ wait_for_test '^TestIntegrationSecurityReady$'
 unset FERRICSTORE_SECURITY_READY
 
 export FERRICSTORE_SECURITY_TEST=1
-run_go_test -tags=integration -run '^TestIntegrationSecurity(AuthenticationAndACL|TLSVerificationAndEnforcement)$' .
+run_go_test -tags=integration -run '^TestIntegrationSecurity(AuthenticationAndACL|TLSVerificationAndEnforcement|TemporaryLoginsMTLS)$' .

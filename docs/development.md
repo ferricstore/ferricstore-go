@@ -24,7 +24,7 @@ mise exec -- go test ./...
 ```
 
 `scripts/ensure-ferricstore2.sh` uses `FERRICSTORE_BINARY` if set, or downloads
-and SHA-256 verifies the pinned Rust `ferricstore2` `v0.2.15` binary into your
+and SHA-256 verifies the pinned Rust `ferricstore2` `v0.2.17` binary into your
 cache directory. It listens on `127.0.0.1:6388`. Then run a program from
 [examples](../examples):
 
@@ -51,7 +51,7 @@ mise exec -- go run ./examples/large_payloads
 
 - `api-compat.sh` compares the exported API with the release named in
   `.api-baseline`. A removal or an incompatible signature fails it.
-- `integration.sh` starts `ferricstore2` `v0.2.15` natively and runs the full
+- `integration.sh` starts `ferricstore2` `v0.2.17` natively and runs the full
   workflow command surface with `FERRICSTORE_STRICT_COMMAND_COVERAGE=1`.
 - `integration-security.sh` covers protected mode, ACL persistence and key/command
   enforcement, TLS, and mTLS.

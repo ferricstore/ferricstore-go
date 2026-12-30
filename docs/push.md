@@ -89,3 +89,9 @@ then says why it ended:
 
 Over HTTP and with a topology client, `OpenPushSubscription` returns
 `ErrFlowPushUnsupported`.
+
+When the client authenticates with a self-renewable [temporary login](security.md#zero-config-worker-self-renewal),
+`OpenPushSubscription` automatically keeps the login alive in the background.
+Once the login reaches its `MAX` lifetime (or is revoked), the subscription
+unsubscribes cleanly so buffered batches can finish, returns
+`ErrFlowPushClosed` from `Next`, and invokes `OnLoginExpiring` if set.

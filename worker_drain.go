@@ -73,6 +73,21 @@ func (d *workerDrain) beginning() <-chan struct{} {
 	return d.begun
 }
 
+// beginGraceful stops new claims and hands back waiting Flows while allowing
+// running handlers to finish cleanly.
+func (d *workerDrain) beginGraceful(reason string) {
+	if d == nil {
+		return
+	}
+	d.begin.Do(func() {
+		if reason == "" {
+			reason = "drain"
+		}
+		d.reason = reason
+		close(d.begun)
+	})
+}
+
 // run drains the worker whose loop closes done as it ends.
 func (d *workerDrain) run(opt DrainOptions, done <-chan struct{}) error {
 	opt, err := opt.normalized()

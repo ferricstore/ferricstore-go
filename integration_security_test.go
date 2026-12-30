@@ -133,6 +133,90 @@ func TestIntegrationSecurityAuthenticationAndACL(t *testing.T) {
 	}
 }
 
+func TestIntegrationSecurityTemporaryLoginsMTLS(t *testing.T) {
+	requireSecurityIntegration(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	tlsCfg := securityTLSConfig(t, true, "localhost")
+	admin := securityClient(t, "default", securityAdminPassword(t), tlsCfg)
+	defer admin.Close()
+
+	suffix := integrationSuffix("sec-tl")
+	scalerUser := "sdk_scaler_" + strings.NewReplacer(":", "_", "-", "_").Replace(suffix)
+	scalerPass := "scaler-secret-" + suffix
+	flowType := "sec-tl-mail-" + suffix
+	partition := "secure:temp:" + suffix
+
+	if err := admin.ACLSetUser(ctx, scalerUser, "on", ">"+scalerPass, "-@all", "+ping", "+@worker", "+acl|issue", "~secure:temp:*"); err != nil {
+		t.Fatalf("create scaler issuer user: %v", err)
+	}
+	defer func() {
+		_, _ = admin.ACLDelUser(context.Background(), scalerUser)
+	}()
+
+	scaler := securityClient(t, scalerUser, scalerPass, tlsCfg)
+	defer scaler.Close()
+
+	login, err := scaler.IssueTemporaryLogin(ctx, IssueTemporaryLoginOptions{
+		TTLSeconds: 2,
+		MaxSeconds: 6,
+		Name:       "mtls",
+		Types:      []string{flowType},
+		Rules:      []string{"~" + partition, "+@worker"},
+	})
+	if err != nil {
+		t.Fatalf("scaler IssueTemporaryLogin over mTLS: %v", err)
+	}
+	defer func() {
+		_, _ = scaler.RevokeTemporaryLogins(context.Background(), RevokeTemporaryLoginsOptions{Usernames: []string{login.Username}})
+	}()
+
+	workerClient := securityClient(t, login.Username, login.Password, tlsCfg)
+	defer workerClient.Close()
+
+	expiringCh := make(chan LoginExpiringEvent, 1)
+	handle := NewQueueClient(workerClient).Queue(flowType).Worker("mtls-w1", func(context.Context, FlowRecord) error {
+		return nil
+	}, WorkerOptions{
+		PartitionKey: partition,
+		OnLoginExpiring: func(ev LoginExpiringEvent) {
+			select {
+			case expiringCh <- ev:
+			default:
+			}
+		},
+	}).Start(ctx, 100*time.Millisecond)
+
+	if _, err := admin.Create(ctx, CreateOptions{ID: "mtls-1:" + suffix, Type: flowType, PartitionKey: partition}); err != nil {
+		handle.Stop()
+		t.Fatal(err)
+	}
+	time.Sleep(3 * time.Second)
+	if _, err := admin.Create(ctx, CreateOptions{ID: "mtls-2:" + suffix, Type: flowType, PartitionKey: partition}); err != nil {
+		handle.Stop()
+		t.Fatal(err)
+	}
+
+	select {
+	case ev := <-expiringCh:
+		if ev.Username != login.Username || ev.Reason != "max_lifetime_reached" {
+			t.Fatalf("unexpected mTLS LoginExpiringEvent: %+v", ev)
+		}
+	case <-time.After(15 * time.Second):
+		handle.Stop()
+		t.Fatal("timed out waiting for mTLS worker OnLoginExpiring")
+	}
+
+	result, err := handle.Join()
+	if err != nil {
+		t.Fatalf("mTLS worker Join = %v, want nil", err)
+	}
+	if result.Completed < 2 {
+		t.Fatalf("mTLS worker Completed = %d, want >= 2", result.Completed)
+	}
+}
+
 func TestIntegrationSecurityTLSVerificationAndEnforcement(t *testing.T) {
 	requireSecurityIntegration(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

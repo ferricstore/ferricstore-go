@@ -319,14 +319,23 @@ to the Platform only, over HTTPS, and never to the cluster. The password lasts f
 one minute to one hour; after that the cluster refuses it, also on a connection
 that is already open.
 
+## Temporary logins
+
+Issue short-lived, scoped ACL logins directly on `ferricstore2` (`v0.2.17` or
+newer) with `IssueTemporaryLogin`, `RenewTemporaryLogin`, `ListTemporaryLogins`,
+and `RevokeTemporaryLogins`. Workers using a self-renewable login (`MaxSeconds`
+set) automatically renew it in the background and drain cleanly at the lifetime
+ceiling. See [Security and temporary logins](security.md).
+
 ## Versions
 
-Go SDK 0.22.0 targets `ferricstore2` v0.2.15, which supports the complete
+Go SDK 0.22.0 targets `ferricstore2` v0.2.17, which supports the complete
 workflow surface:
 
 | Feature | Minimum `ferricstore2` |
 |---|---|
-| Flows, schedules, governance, FQL queries, HTTP/1.1, rewind reasons, forks, `MaxRunning` | `v0.2.15` (recommended) |
+| Temporary logins (`ACL ISSUE` / `RENEW` / `REVOKE` / `ISSUED`) and worker self-renewal | `v0.2.17` (recommended) |
+| Flows, schedules, governance, FQL queries, HTTP/1.1, rewind reasons, forks, `MaxRunning` | `v0.2.15` |
 | `CompleteAndClaim` as one command, [push](push.md) | `v0.2.2` |
 | `Release`, `Drain` | `v0.2.11` |
 | [preferred partitions](queues.md#taking-some-work-first) | `v0.2.12` |

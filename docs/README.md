@@ -38,6 +38,7 @@ field is in the [API reference](https://pkg.go.dev/github.com/ferricstore/ferric
 | Guide | Read it to |
 |---|---|
 | [Connections and configuration](configuration.md) | choose native TCP, HTTP or TLS; sign in; set timeouts, codecs and batching |
+| [Security and temporary logins](security.md) | issue short-lived scoped logins, zero-config worker self-renewal, `OnLoginExpiring` and clock-skew handling |
 | [An embedded node](embedded.md) | keep Flows on your program's own disk, with no server to install |
 | [Production](production.md) | shut down cleanly, choose leases, make steps safe to repeat, watch it run |
 | [Troubleshooting](troubleshooting.md) | start from the symptom: no jobs, work done twice, refused commands |

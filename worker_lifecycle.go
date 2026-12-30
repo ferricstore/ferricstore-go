@@ -31,9 +31,18 @@ const defaultWorkerPollInterval = time.Second
 // out; [QueueWorkerHandle.Drain] hands them back at once.
 func (w *QueueWorker) RunForever(ctx context.Context, interval time.Duration) (QueueWorkerResult, error) {
 	ctx = normalizeWorkerContext(ctx)
+	var drain *workerDrain
+	var login *workerLoginKeeper
+	if w.client.needsWorkerLoginKeeper() {
+		drain = newWorkerDrain()
+		login = startWorkerLoginKeeper(w.client, w.Options.OnLoginExpiring, w.Options.Logger, func() {
+			drain.beginGraceful("login_expiring")
+		})
+		defer login.stop()
+	}
 	var total QueueWorkerResult
-	loop := w.loop(interval, nil, func() turn {
-		result, done := w.runOnce(ctx, nil)
+	loop := w.loop(interval, drain, func() turn {
+		result, done := w.runOnce(ctx, drain, login)
 		total.add(result)
 		return done
 	})
@@ -67,8 +76,12 @@ func (w *QueueWorker) Start(ctx context.Context, interval time.Duration) *QueueW
 	handle := &QueueWorkerHandle{cancel: cancel, done: make(chan struct{}), drain: newWorkerDrain()}
 	go func() {
 		defer close(handle.done)
+		login := startWorkerLoginKeeper(w.client, w.Options.OnLoginExpiring, w.Options.Logger, func() {
+			handle.drain.beginGraceful("login_expiring")
+		})
+		defer login.stop()
 		loop := w.loop(interval, handle.drain, func() turn {
-			result, done := w.runOnce(ctx, handle.drain)
+			result, done := w.runOnce(ctx, handle.drain, login)
 			handle.add(result)
 			return done
 		})
@@ -177,9 +190,18 @@ func (r *QueueWorkerResult) add(other QueueWorkerResult) {
 // [QueueWorker.RunForever] does.
 func (w *WorkflowWorker) RunForever(ctx context.Context, interval time.Duration) (WorkflowWorkerResult, error) {
 	ctx = normalizeWorkerContext(ctx)
+	var drain *workerDrain
+	var login *workerLoginKeeper
+	if w.workflow != nil && w.workflow.client.needsWorkerLoginKeeper() {
+		drain = newWorkerDrain()
+		login = startWorkerLoginKeeper(w.workflow.client, w.Options.OnLoginExpiring, w.Options.Logger, func() {
+			drain.beginGraceful("login_expiring")
+		})
+		defer login.stop()
+	}
 	var total WorkflowWorkerResult
-	loop := w.loop(interval, nil, func() turn {
-		result, done := w.runOnce(ctx, nil)
+	loop := w.loop(interval, drain, func() turn {
+		result, done := w.runOnce(ctx, drain, login)
 		total.add(result)
 		return done
 	})
@@ -206,8 +228,15 @@ func (w *WorkflowWorker) Start(ctx context.Context, interval time.Duration) *Wor
 	handle := &WorkflowWorkerHandle{cancel: cancel, done: make(chan struct{}), drain: newWorkerDrain()}
 	go func() {
 		defer close(handle.done)
+		var login *workerLoginKeeper
+		if w.workflow != nil {
+			login = startWorkerLoginKeeper(w.workflow.client, w.Options.OnLoginExpiring, w.Options.Logger, func() {
+				handle.drain.beginGraceful("login_expiring")
+			})
+			defer login.stop()
+		}
 		loop := w.loop(interval, handle.drain, func() turn {
-			result, done := w.runOnce(ctx, handle.drain)
+			result, done := w.runOnce(ctx, handle.drain, login)
 			handle.add(result)
 			return done
 		})

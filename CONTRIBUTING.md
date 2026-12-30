@@ -3,7 +3,7 @@
 ## Requirements
 
 - Go 1.24 or newer; the security-patched dev toolchain is pinned by `mise.toml`
-- `curl`, `openssl`, and `python3` for local `ferricstore2` integration scripts (or set `FERRICSTORE_BINARY` to a local `ferricstore2` `v0.2.15` binary)
+- `curl`, `openssl`, and `python3` for local `ferricstore2` integration scripts (or set `FERRICSTORE_BINARY` to a local `ferricstore2` `v0.2.17` binary)
 
 ```bash
 brew install mise
@@ -49,7 +49,7 @@ mise exec -- go test -race ./...
 ./scripts/integration-http-tls.sh
 ```
 
-The integration suites run directly against the pinned Rust `ferricstore2` `v0.2.15` binary (downloaded and SHA-256 verified by `scripts/ensure-ferricstore2.sh`, or provided via `FERRICSTORE_BINARY`) and respectively cover the native workflow command surface, protected mode/ACL/TLS/mTLS, 3-node static cluster routing/failover, and TLS HTTP/1.1. `scripts/api-compat.sh` compares exported declarations with the tag stored in `.api-baseline`; update that file only after publishing the new compatibility baseline.
+The integration suites run directly against the pinned Rust `ferricstore2` `v0.2.17` binary (downloaded and SHA-256 verified by `scripts/ensure-ferricstore2.sh`, or provided via `FERRICSTORE_BINARY`) and respectively cover the native workflow command surface, protected mode/ACL/TLS/mTLS, 3-node static cluster routing/failover, and TLS HTTP/1.1. `scripts/api-compat.sh` compares exported declarations with the tag stored in `.api-baseline`; update that file only after publishing the new compatibility baseline.
 
 ## API Guidelines
 

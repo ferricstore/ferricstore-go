@@ -165,6 +165,13 @@ machine more time than your slowest batch.
 work. What they held comes back when its leases end. Use it when stopping quickly
 matters more than a few seconds of delay.
 
+**Temporary login expiry:** workers authenticated with a self-renewable
+temporary login (`MaxSeconds` set) automatically extend their login in the
+background using monotonic, clock-skew-safe scheduling. When the server's
+`MaxExpiresAtMs` ceiling is reached (or the login is revoked), the worker enters
+graceful drain automatically, finishes held Flows, invokes `OnLoginExpiring`
+once, and exits cleanly. See [Security and temporary logins](security.md).
+
 A handler can also give a single Flow back, because this machine cannot do it now:
 
 ```go

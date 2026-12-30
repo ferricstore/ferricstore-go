@@ -30,6 +30,20 @@ type integrationTrackingExecutor struct {
 
 func (*integrationTrackingExecutor) supportsNativeRequestContextArguments() {}
 
+func (e *integrationTrackingExecutor) configuredUsername() string {
+	if provider, ok := e.inner.(configuredUsernameProvider); ok {
+		return provider.configuredUsername()
+	}
+	return ""
+}
+
+func (e *integrationTrackingExecutor) latestServerClock() (serverClockObservation, bool) {
+	if provider, ok := e.inner.(serverClockProvider); ok {
+		return provider.latestServerClock()
+	}
+	return serverClockObservation{}, false
+}
+
 func (e *integrationTrackingExecutor) Do(ctx context.Context, args ...any) (any, error) {
 	value, err := e.inner.Do(ctx, args...)
 	if err == nil {
@@ -466,7 +480,11 @@ func expectedIntegrationCommands() []string {
 	return []string{
 		"ACL DELUSER",
 		"ACL GETUSER",
+		"ACL ISSUE",
+		"ACL ISSUED",
 		"ACL LIST",
+		"ACL RENEW",
+		"ACL REVOKE",
 		"ACL SAVE",
 		"ACL SETUSER",
 		"ACL WHOAMI",
