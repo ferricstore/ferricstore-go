@@ -28,6 +28,8 @@ type index struct {
 	assigned map[types.Object][]assignment
 	// set holds what "opts.State = x" gives to the fields of a variable.
 	set map[types.Object]map[string][]ast.Expr
+	// addressed are the variables that other code may set: "decide(&next)".
+	addressed map[types.Object]bool
 	// callers are the calls of a function of the project.
 	callers  map[*types.Func][]*ast.CallExpr
 	calls    []*ast.CallExpr
@@ -44,10 +46,11 @@ type parameter struct {
 
 func newIndex(p *program) *index {
 	built := &index{
-		assigned: map[types.Object][]assignment{},
-		set:      map[types.Object]map[string][]ast.Expr{},
-		callers:  map[*types.Func][]*ast.CallExpr{},
-		owners:   map[types.Object]parameter{},
+		assigned:  map[types.Object][]assignment{},
+		set:       map[types.Object]map[string][]ast.Expr{},
+		addressed: map[types.Object]bool{},
+		callers:   map[*types.Func][]*ast.CallExpr{},
+		owners:    map[types.Object]parameter{},
 	}
 	for function := range p.functions {
 		signature := function.Signature()
@@ -103,6 +106,7 @@ func (x *index) note(p *program, node ast.Node) {
 		if node.Op == token.AND {
 			if object := p.variable(node.X); object != nil {
 				if _, isStruct := object.Type().Underlying().(*types.Struct); !isStruct {
+					x.addressed[object] = true
 					x.assigned[object] = append(x.assigned[object], assignment{})
 				}
 			}

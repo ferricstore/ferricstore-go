@@ -24,8 +24,8 @@ import (
 // ttlMS, in milliseconds and above 0, is how long the value is kept. hint is a
 // text of your choice that comes back to the caller who has to compute. That
 // caller must finish with [Client.FetchOrComputeResult] or
-// [Client.FetchOrComputeError], because the others wait for it. Needs the
-// FerricStore (Elixir) server.
+// [Client.FetchOrComputeError], because the others wait for it. Legacy command,
+// kept for compatibility: ferricstore2 does not support it.
 func (c *Client) FetchOrCompute(ctx context.Context, key string, ttlMS int64, hint string) (FetchOrComputeResult, error) {
 	if err := validateNativeTTLMSV080("FETCH_OR_COMPUTE", ttlMS, false); err != nil {
 		return FetchOrComputeResult{}, err

@@ -8,7 +8,8 @@ import (
 
 // ClusterHealth reports each shard under the name "shard_0" and so on, with its
 // "status", "role", "keys" and "memory_bytes". Use it in a health check: every
-// status should be "ok". Needs the FerricStore (Elixir) server.
+// status should be "ok". Legacy command, kept for compatibility: ferricstore2
+// does not support it.
 //
 //	health, err := client.ClusterHealth(ctx)
 //	if err != nil {
@@ -26,8 +27,8 @@ func (c *Client) ClusterHealth(ctx context.Context) (map[string]any, error) {
 }
 
 // ClusterStats returns how many keys and bytes each shard holds, with the
-// totals "total_keys" and "total_memory_bytes". Needs the FerricStore (Elixir)
-// server.
+// totals "total_keys" and "total_memory_bytes". Legacy command, kept for
+// compatibility: ferricstore2 does not support it.
 //
 //	stats, err := client.ClusterStats(ctx)
 //	if err != nil {
@@ -44,7 +45,8 @@ func (c *Client) ClusterStats(ctx context.Context) (map[string]any, error) {
 
 // ClusterKeySlot returns the hash slot of a key, 0 to 1023. Two keys work
 // together in one atomic command only when their slots are equal; a common tag
-// in braces makes them so. Needs the FerricStore (Elixir) server.
+// in braces makes them so. Legacy command, kept for compatibility: ferricstore2
+// does not support it.
 //
 //	items, _ := client.ClusterKeySlot(ctx, "{order:1001}:items")
 //	total, _ := client.ClusterKeySlot(ctx, "{order:1001}:total")
@@ -62,7 +64,8 @@ func (c *Client) ClusterKeySlot(ctx context.Context, key string) (int64, error) 
 }
 
 // ClusterSlots returns which slots each shard has, as a list of [first slot,
-// last slot, shard]. Needs the FerricStore (Elixir) server.
+// last slot, shard]. Legacy command, kept for compatibility: ferricstore2 does
+// not support it.
 //
 //	slots, err := client.ClusterSlots(ctx)
 //	if err != nil {
@@ -78,8 +81,8 @@ func (c *Client) ClusterSlots(ctx context.Context) (any, error) {
 }
 
 // ClusterStatus describes the cluster as the asked node sees it: "node",
-// "role", "mode", "connected_nodes" and the leader of each shard. Needs the
-// FerricStore (Elixir) server.
+// "role", "mode", "connected_nodes" and the leader of each shard. Legacy
+// command, kept for compatibility: ferricstore2 does not support it.
 //
 //	status, err := client.ClusterStatus(ctx)
 //	if err != nil {
@@ -113,8 +116,8 @@ func (c *Client) ClusterRole(ctx context.Context) (any, error) {
 // ClusterJoin adds a node to the cluster of the asked server. node is its full
 // name, such as "ferricstore@node-2", and it must already run and be reachable.
 // With replace the new node throws away the data it has; without it a node that
-// has data is refused. Needs the FerricStore (Elixir) server and an
-// administrator.
+// has data is refused. Legacy command, kept for compatibility: ferricstore2
+// does not support it.
 //
 //	joined, err := client.ClusterJoin(ctx, "ferricstore@node-4", false)
 //	if err != nil {
@@ -135,7 +138,8 @@ func (c *Client) ClusterJoin(ctx context.Context, node string, replace bool) (bo
 
 // ClusterLeave takes the asked node out of its cluster, for good. Connect to
 // the node that should leave, and check first that the remaining nodes still
-// form a majority. Needs the FerricStore (Elixir) server and an administrator.
+// form a majority. Legacy command, kept for compatibility: ferricstore2 does
+// not support it.
 //
 //	left, err := client.ClusterLeave(ctx)
 //	if err != nil {
@@ -148,8 +152,8 @@ func (c *Client) ClusterLeave(ctx context.Context) (bool, error) {
 }
 
 // ClusterFailover moves the leadership of one shard to another node, for
-// example to free a node before maintenance. Shards count from 0. Needs the
-// FerricStore (Elixir) server and an administrator.
+// example to free a node before maintenance. Shards count from 0. Legacy
+// command, kept for compatibility: ferricstore2 does not support it.
 //
 //	for shard := range 4 {
 //		if _, err := client.ClusterFailover(ctx, shard, "ferricstore@node-2"); err != nil {
@@ -168,8 +172,8 @@ func (c *Client) ClusterFailover(ctx context.Context, shardIndex int, targetNode
 }
 
 // ClusterPromote gives a node that only copies data a vote, for all shards. Do
-// it when the node replaces one that is gone. Needs the FerricStore (Elixir)
-// server and an administrator.
+// it when the node replaces one that is gone. Legacy command, kept for
+// compatibility: ferricstore2 does not support it.
 //
 //	_, err := client.ClusterPromote(ctx, "ferricstore@node-4")
 func (c *Client) ClusterPromote(ctx context.Context, node string) (bool, error) {
@@ -181,8 +185,8 @@ func (c *Client) ClusterPromote(ctx context.Context, node string) (bool, error) 
 }
 
 // ClusterDemote takes the vote of a node away, for all shards; the node goes on
-// copying data. Do it before you remove the node. Needs the FerricStore
-// (Elixir) server and an administrator.
+// copying data. Do it before you remove the node. Legacy command, kept for
+// compatibility: ferricstore2 does not support it.
 //
 //	_, err := client.ClusterDemote(ctx, "ferricstore@node-1")
 func (c *Client) ClusterDemote(ctx context.Context, node string) (bool, error) {
@@ -201,7 +205,7 @@ func (c *Client) ClusterDemote(ctx context.Context, node string) (bool, error) {
 //	// Collect writes to cache:* for 5 ms.
 //	_, err := client.FerricStoreConfig(ctx, "SET", "cache", "window_ms", 5)
 //
-// Needs the FerricStore (Elixir) server.
+// Legacy command, kept for compatibility: ferricstore2 does not support it.
 func (c *Client) FerricStoreConfig(ctx context.Context, args ...any) (any, error) {
 	command := append([]any{"FERRICSTORE.CONFIG"}, args...)
 	return c.typedReply(ctx, command...)
@@ -210,8 +214,8 @@ func (c *Client) FerricStoreConfig(ctx context.Context, args ...any) (any, error
 // FerricStoreHotness tells how many reads came from memory ("hot_reads") and
 // how many from disk ("cold_reads"), in all and for the key prefixes read most.
 // Pass "TOP", n for the number of prefixes, 10 by default; "WINDOW", seconds is
-// accepted and has no effect on the server today. Needs the FerricStore
-// (Elixir) server.
+// accepted and has no effect on the server today. Legacy command, kept for
+// compatibility: ferricstore2 does not support it.
 //
 //	hotness, err := client.FerricStoreHotness(ctx, "TOP", 5)
 //	if err != nil {
@@ -251,8 +255,9 @@ func (c *Client) FerricStoreMetrics(ctx context.Context, args ...any) (map[strin
 
 // FerricStoreMetricsText returns the metrics of the server in the text format
 // of Prometheus, unchanged. Serve it from your own process when Prometheus
-// cannot reach the server. It takes no arguments and needs the FerricStore
-// (Elixir) server; ferricstore2 has an HTTP endpoint for metrics instead.
+// cannot reach the server. It takes no arguments. Legacy command, kept for
+// compatibility: ferricstore2 does not support it. Read the metrics of
+// ferricstore2 from its HTTP endpoint.
 //
 //	http.HandleFunc("/ferricstore-metrics", func(w http.ResponseWriter, r *http.Request) {
 //		text, err := client.FerricStoreMetricsText(r.Context())
@@ -274,7 +279,8 @@ func (c *Client) FerricStoreMetricsText(ctx context.Context, args ...any) (strin
 // FerricStoreBlobGC deletes the files of large values that nothing refers to
 // any more. The server does this by itself; call it to get disk space back now.
 // It takes no arguments and returns pairs such as "deleted_files" and
-// "deleted_bytes". Needs the FerricStore (Elixir) server and an administrator.
+// "deleted_bytes". Legacy command, kept for compatibility: ferricstore2 does
+// not support it.
 //
 //	report, err := client.FerricStoreBlobGC(ctx)
 //	if err != nil {

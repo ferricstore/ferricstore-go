@@ -707,9 +707,7 @@ type CircuitOpenOptions struct {
 //
 // It is a switch, not a guard: it blocks no claim and no call. Workers read it
 // with [Client.CircuitGet] before they call the service. openMS nil means 30
-// seconds, failureThreshold nil means 5, and nowMS is for tests. On FerricStore
-// a type's policy can also have a circuit for one kind of effect; then failed
-// effects open it, and [Client.EffectReserve] is refused while it is open.
+// seconds, failureThreshold nil means 5, and nowMS is for tests.
 func (c *Client) CircuitOpen(ctx context.Context, scope string, openMS, failureThreshold, nowMS *int64) (CircuitBreakerStatus, error) {
 	return c.CircuitOpenWithOptions(ctx, scope, CircuitOpenOptions{
 		OpenMS: openMS, FailureThreshold: failureThreshold, NowMS: nowMS,

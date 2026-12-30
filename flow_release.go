@@ -159,7 +159,7 @@ func ReleaseWith(reason string) ReleaseResult {
 //
 // After as many releases as MaxReleases in the policy allows, 100 at first, a
 // further one counts as a retry. Releasing needs ferricstore2 0.2.11 or newer;
-// other servers answer with an unknown-command or "unsupported opcode" error.
+// an older one answers with an unknown-command or "unsupported opcode" error.
 func (c *Client) Release(ctx context.Context, opt ReleaseOptions) error {
 	if err := validateClaimedMutation(opt.ID, opt.LeaseToken, opt.FencingToken, opt.NowMS); err != nil {
 		return err

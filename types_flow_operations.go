@@ -124,8 +124,8 @@ type RunStepsItem struct {
 //		Result:       "ok",
 //	})
 type RunStepsManyOptions struct {
-	// Items are the Flows to write: up to 1,000 on FerricStore, and on
-	// ferricstore2 up to 100,000 items, and as many items times steps.
+	// Items are the Flows to write: up to 100,000 items, and as many items times
+	// steps.
 	Items []RunStepsItem
 	// Type is the kind of work of all items.
 	Type string
@@ -510,8 +510,7 @@ type CompleteManyOptions struct {
 	// report it.
 	PartitionKey string
 	// Items are the claimed Flows as [Client.ClaimJobs] returned them, up to
-	// 1,000 on FerricStore and 100,000 on ferricstore2. An empty list sends
-	// nothing.
+	// 100,000. An empty list sends nothing.
 	Items []ClaimedItem
 	// Result is stored with every Flow of the batch.
 	Result any
@@ -525,8 +524,7 @@ type CompleteManyOptions struct {
 	NowMS int64
 	// Independent set to true decides each item on its own, so that one stale
 	// lease does not stop the others. The call then reports an error without
-	// saying which item was refused. [Client.CompleteAndClaim] names them on
-	// ferricstore2.
+	// saying which item was refused. [Client.CompleteAndClaim] names them.
 	Independent *bool
 	// StateMeta holds facts about the end state, the same for every Flow.
 	StateMeta map[string]any
@@ -557,8 +555,8 @@ type TransitionManyOptions struct {
 	// ToState is the state they go to. It cannot be "running" or one of the
 	// ends.
 	ToState string
-	// Items are the Flows, each with both tokens of its claim, up to 1,000 on
-	// FerricStore and 100,000 on ferricstore2. An empty list sends nothing.
+	// Items are the Flows, each with both tokens of its claim, up to 100,000. An
+	// empty list sends nothing.
 	Items []FencedItem
 	// Payload is a new payload for every Flow; nil keeps the old ones.
 	Payload any
@@ -594,8 +592,7 @@ type RetryManyOptions struct {
 	// report it.
 	PartitionKey string
 	// Items are the claimed Flows as [Client.ClaimJobs] returned them, up to
-	// 1,000 on FerricStore and 100,000 on ferricstore2. An empty list sends
-	// nothing.
+	// 100,000. An empty list sends nothing.
 	Items []ClaimedItem
 	// Error is what went wrong, stored with every Flow.
 	Error any
@@ -633,8 +630,7 @@ type FailManyOptions struct {
 	// report it.
 	PartitionKey string
 	// Items are the claimed Flows as [Client.ClaimJobs] returned them, up to
-	// 1,000 on FerricStore and 100,000 on ferricstore2. An empty list sends
-	// nothing.
+	// 100,000. An empty list sends nothing.
 	Items []ClaimedItem
 	// Error is why the work cannot succeed, stored with every Flow.
 	Error any
@@ -671,8 +667,8 @@ type CancelManyOptions struct {
 	// PartitionKey is the partition all items share, and makes the batch all or
 	// nothing. When it is empty, each item needs its own partition.
 	PartitionKey string
-	// Items are the Flows with their fencing tokens, up to 1,000 on FerricStore
-	// and 100,000 on ferricstore2. An empty list sends nothing.
+	// Items are the Flows with their fencing tokens, up to 100,000. An empty list
+	// sends nothing.
 	Items []FencedItem
 	// Reason is why, stored as the error of every Flow.
 	Reason any
@@ -790,11 +786,11 @@ type ReadOptions struct {
 	// TerminalOnly set to true makes [Client.List], [Client.ByParent] and its
 	// siblings return Flows that have ended.
 	TerminalOnly *bool
-	// IncludeCold also counts what FerricStore has moved from memory to disk;
-	// ferricstore2 ignores it. Lists of Flows refuse it.
+	// IncludeCold is kept for compatibility: ferricstore2 always counts all and
+	// ignores it. Lists of Flows refuse it.
 	IncludeCold *bool
-	// ConsistentProjection makes FerricStore wait until its index has caught up
-	// before it counts; ferricstore2 ignores it. Lists of Flows refuse it.
+	// ConsistentProjection is kept for compatibility: ferricstore2 always counts
+	// the newest changes and ignores it. Lists of Flows refuse it.
 	ConsistentProjection *bool
 	// Attributes are facts a Flow must have, such as "region": "eu". The policy
 	// of the type must index them for the state "any".
@@ -838,11 +834,11 @@ type HistoryOptions struct {
 	Event string
 	// Worker returns only the events of this worker.
 	Worker string
-	// IncludeCold also reads events that FerricStore has moved from memory to
-	// disk; ferricstore2 always reads all and ignores it.
+	// IncludeCold is kept for compatibility: ferricstore2 always reads all events
+	// and ignores it.
 	IncludeCold *bool
-	// ConsistentProjection makes FerricStore wait until its index has caught
-	// up; ferricstore2 ignores it.
+	// ConsistentProjection is kept for compatibility: ferricstore2 always shows
+	// the newest events and ignores it.
 	ConsistentProjection *bool
 	// Values set to true adds the payload, result and error of each event.
 	Values *bool
@@ -870,8 +866,7 @@ type HistoryOptions struct {
 type SpawnChildrenOptions struct {
 	// ID is the name of the parent.
 	ID string
-	// Children are the Flows to start: 1 to 1,000 on FerricStore, 1 to 100,000
-	// on ferricstore2.
+	// Children are the Flows to start: 1 to 100,000.
 	Children []ChildSpec
 	// PartitionKey is the partition of the parent. It is needed; the children
 	// go there too.

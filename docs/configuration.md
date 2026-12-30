@@ -158,7 +158,7 @@ It needs `ferricstore2` started with `--http-enabled true` (and
 
 | Option | Change it when | Default |
 |---|---|---|
-| `WithHTTPBasicAuth` | the server has users. Only over `https://` | not signed in |
+| `WithHTTPBasicAuth` | always, unless a gateway signs in for you. Over HTTP the server refuses a call without a user as `unauthenticated`. Only over `https://` | not signed in |
 | `WithHTTPBearerToken` | a gateway in front hands out tokens | none |
 | `WithHTTPHeaders` | a gateway wants a header of its own | none |
 | `WithHTTPTimeout` | a caller waits, and should be told no in time | 30 s |

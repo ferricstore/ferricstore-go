@@ -164,6 +164,25 @@ func (p *point) with(object types.Object, outcomes []*outcome) *point {
 	return &point{p.states, held, p.last}
 }
 
+// afterCallback is where the code can be when other code got a function that ends at
+// a point. A variable that it sets is taken to be set.
+func (p *point) afterCallback(end *point) *point {
+	all := join(p, end)
+	if end == nil {
+		return all
+	}
+	for object, outcomes := range end.held {
+		if before := p.held[object]; !slices.Equal(before, outcomes) {
+			all = all.with(object, union(withoutNothing(before), outcomes))
+		}
+	}
+	return all
+}
+
+func withoutNothing(outcomes []*outcome) []*outcome {
+	return slices.DeleteFunc(slices.Clone(outcomes), func(each *outcome) bool { return each.kind == nothing })
+}
+
 func sorted(texts []string) []string {
 	return slices.Compact(slices.Sorted(slices.Values(texts)))
 }
@@ -227,6 +246,10 @@ type frame struct {
 	returns []result
 	// jumps are the loops, switches and labels around the line.
 	jumps []*jump
+	// gotos are the points that a goto comes from, for each label.
+	gotos map[string]*point
+	// deferred are the outcomes that deferred functions put into a named result.
+	deferred []*outcome
 }
 
 type jump struct {

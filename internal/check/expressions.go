@@ -65,11 +65,11 @@ func (r *reader) ways(node ast.Expr, here *point, frame *frame) []result {
 	case *ast.ParenExpr:
 		return r.ways(node.X, here, frame)
 	case *ast.UnaryExpr:
-		return r.ways(node.X, here, frame)
+		return r.orUnread(node, r.ways(node.X, here, frame))
 	case *ast.StarExpr:
 		return r.ways(node.X, here, frame)
 	case *ast.TypeAssertExpr:
-		return r.ways(node.X, here, frame)
+		return r.orUnread(node, r.ways(node.X, here, frame))
 	case *ast.FuncLit:
 		return one(here)
 	case *ast.CallExpr:
@@ -90,10 +90,41 @@ func (r *reader) ways(node ast.Expr, here *point, frame *frame) []result {
 	return one(r.parts(node, here, frame), r.held(node, here, frame)...)
 }
 
+// orUnread notes an outcome that nobody can tell: one that comes out of a channel,
+// or that was kept as another type.
+func (r *reader) orUnread(node ast.Expr, ends []result) []result {
+	if !isOrHasAnOutcome(r.info.TypeOf(node)) {
+		return ends
+	}
+	for place, each := range ends {
+		if len(each.outcomes) == 0 {
+			ends[place].outcomes = []*outcome{r.outcome(outcome{kind: unread, node: node})}
+		}
+	}
+	return ends
+}
+
+// isOrHasAnOutcome is true for an outcome, and for several values with one.
+func isOrHasAnOutcome(of types.Type) bool {
+	several, ok := of.(*types.Tuple)
+	if !ok {
+		return outcomeType(of)
+	}
+	for each := range several.Variables() {
+		if outcomeType(each.Type()) {
+			return true
+		}
+	}
+	return false
+}
+
 // held returns the outcomes of a variable, a field or an entry of a table.
 func (r *reader) held(node ast.Expr, here *point, frame *frame) []*outcome {
 	if object := r.variable(node); object != nil {
 		if found, ok := here.held[object]; ok {
+			if r.index.addressed[object] { // "decide(&next)" may have put another one there.
+				return union(withoutNothing(found), []*outcome{r.outcome(outcome{kind: unread, node: node})})
+			}
 			return found
 		}
 	}
@@ -421,13 +452,36 @@ func (r *reader) own(run function, node *ast.CallExpr, here *point, frame *frame
 		defer func() { r.active, r.around = r.active[:len(r.active)-1], r.around[:len(r.around)-1] }()
 		inner := *frame
 		inner.scope, inner.way, inner.kind, inner.returns, inner.jumps = run.scope, by, literal.Type, nil, nil
+		inner.gotos, inner.deferred = nil, nil
 		r.follow(literal.Body, here, &inner)
 		return inner.returns
 	}
+	// A function that it gets may set variables of this one.
+	set := here
+	for _, argument := range node.Args {
+		if literal, ok := ast.Unparen(argument).(*ast.FuncLit); ok && r.sets(literal, here) {
+			set = set.afterCallback(r.inline(literal, here, frame, by))
+		}
+	}
 	for _, end := range r.function(run, here, by) {
-		ends = append(ends, result{&point{end.point.states, here.held, nil}, end.outcomes, end.mistake})
+		ends = append(ends, result{&point{end.point.states, set.held, nil}, end.outcomes, end.mistake})
 	}
 	return distinct(ends)
+}
+
+// sets is true for a function that gives a value to a variable with an outcome.
+func (r *reader) sets(literal *ast.FuncLit, here *point) bool {
+	found := false
+	ast.Inspect(literal.Body, func(part ast.Node) bool {
+		if given, ok := part.(*ast.AssignStmt); ok {
+			for _, target := range given.Lhs {
+				_, isHeld := here.held[r.variable(target)]
+				found = found || isHeld
+			}
+		}
+		return !found
+	})
+	return found
 }
 
 func (r *reader) isIn(node, root ast.Node) bool {
@@ -441,22 +495,13 @@ func (r *reader) other(node *ast.CallExpr, here *point, frame *frame) []result {
 	for _, argument := range node.Args {
 		literal, ok := ast.Unparen(argument).(*ast.FuncLit)
 		if ok {
-			here = join(here, r.inline(literal, here, frame, by))
+			here = here.afterCallback(r.inline(literal, here, frame, by))
 		}
 	}
 	if r.givesContext(node) {
 		r.handedOn(here)
 	}
-	answer := r.info.TypeOf(node)
-	if several, ok := answer.(*types.Tuple); ok {
-		answer = nil
-		for each := range several.Variables() {
-			if outcomeType(each.Type()) {
-				answer = each.Type()
-			}
-		}
-	}
-	if outcomeType(answer) {
+	if isOrHasAnOutcome(r.info.TypeOf(node)) {
 		return []result{{point: here, outcomes: []*outcome{r.outcome(outcome{kind: unread, node: node})}}}
 	}
 	return []result{{point: here}}

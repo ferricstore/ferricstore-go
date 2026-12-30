@@ -8,13 +8,31 @@ import (
 )
 
 func (r *reader) block(statements []ast.Stmt, here *point, frame *frame) *point {
-	for _, statement := range statements {
-		if here == nil {
-			return nil
+	for place, statement := range statements {
+		if labeled, ok := statement.(*ast.LabeledStmt); ok {
+			return r.labeled(labeled, statements[place+1:], here, frame)
 		}
-		here = r.statement(statement, here, frame, "")
+		if here != nil {
+			here = r.statement(statement, here, frame, "")
+		}
 	}
 	return here
+}
+
+// labeled follows a line with a label and those after it, once more as long as a
+// goto comes back with something new.
+func (r *reader) labeled(node *ast.LabeledStmt, rest []ast.Stmt, here *point, frame *frame) *point {
+	for {
+		here = join(here, frame.gotos[node.Label.Name])
+		end := here
+		if here != nil {
+			end = r.statement(node, here, frame, "")
+		}
+		end = r.block(rest, end, frame)
+		if again := join(here, frame.gotos[node.Label.Name]); again == nil || here != nil && again.equal(here) {
+			return end
+		}
+	}
 }
 
 func (r *reader) statement(node ast.Stmt, here *point, frame *frame, label string) *point {
@@ -68,7 +86,7 @@ func (r *reader) statement(node ast.Stmt, here *point, frame *frame, label strin
 		r.jump(node, here, frame)
 		return nil
 	case *ast.DeferStmt:
-		return r.later(node.Call, here, frame)
+		return r.deferred(node.Call, here, frame)
 	case *ast.GoStmt:
 		return r.later(node.Call, here, frame)
 	}
@@ -81,6 +99,24 @@ func (r *reader) later(call *ast.CallExpr, here *point, frame *frame) *point {
 		return end
 	}
 	return here
+}
+
+// deferred follows a call that runs when the function returns. It may put an
+// outcome into a result that has a name.
+func (r *reader) deferred(call *ast.CallExpr, here *point, frame *frame) *point {
+	clean := here
+	var results []types.Object
+	for _, object := range r.named(frame.kind) {
+		if outcomeType(object.Type()) {
+			results, clean = append(results, object), clean.with(object, nil)
+		}
+	}
+	end := r.later(call, clean, frame)
+	for _, object := range results {
+		frame.deferred = union(frame.deferred, end.held[object])
+		end = end.with(object, here.held[object])
+	}
+	return end
 }
 
 func (r *reader) declare(node *ast.DeclStmt, here *point, frame *frame) *point {
@@ -296,6 +332,13 @@ func takesTheRest(node ast.Stmt) bool {
 }
 
 func (r *reader) jump(node *ast.BranchStmt, here *point, frame *frame) {
+	if node.Tok == token.GOTO {
+		if frame.gotos == nil {
+			frame.gotos = map[string]*point{}
+		}
+		frame.gotos[node.Label.Name] = join(frame.gotos[node.Label.Name], here)
+		return
+	}
 	for _, around := range slices.Backward(frame.jumps) {
 		if node.Label != nil && around.label != node.Label.Name {
 			continue

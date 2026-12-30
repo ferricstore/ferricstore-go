@@ -16,8 +16,8 @@ import (
 //	users, err := active.Count(ctx, "active:2026-12-25")
 //
 // The value is as long as the highest offset needs, so sparse offsets waste
-// space: a bit at 4 billion takes 512 MiB. Needs the FerricStore (Elixir)
-// server; ferricstore2 has only Flows.
+// space: a bit at 4 billion takes 512 MiB. Legacy command, kept for
+// compatibility: ferricstore2 does not support it.
 type BitmapStore struct{ client *Client }
 
 // SetBit sets the bit at offset to 0 or 1 and returns the bit it had before.
@@ -69,8 +69,8 @@ func (s *BitmapStore) Count(ctx context.Context, key string) (int64, error) {
 //	}
 //	estimate, err := visitors.Count(ctx, "visitors:2026-12-25")
 //
-// Use a [SetStore] when you need the exact number or the values. Needs the
-// FerricStore (Elixir) server; ferricstore2 has only Flows.
+// Use a [SetStore] when you need the exact number or the values. Legacy
+// command, kept for compatibility: ferricstore2 does not support it.
 type HyperLogLogStore struct{ client *Client }
 
 // Add counts values and returns 1 when the estimate changed, and 0 otherwise.
@@ -124,8 +124,8 @@ func (s *HyperLogLogStore) Count(ctx context.Context, keys ...string) (int64, er
 //	})
 //
 // Longitude always comes first. Places are stored as a sorted set, so
-// [SortedSetStore.Rem] removes one. Needs the FerricStore (Elixir) server;
-// ferricstore2 has only Flows.
+// [SortedSetStore.Rem] removes one. Legacy command, kept for compatibility:
+// ferricstore2 does not support it.
 type GeoStore struct{ client *Client }
 
 // Add stores a place, or moves it when it exists, and returns 1 when it is new.
@@ -189,8 +189,8 @@ func (s *GeoStore) Distance(ctx context.Context, key string, member1, member2 an
 //		return err // most likely crawled before
 //	}
 //
-// It cannot forget a value; a [CuckooFilterStore] can. Needs the FerricStore
-// (Elixir) server; ferricstore2 has only Flows.
+// It cannot forget a value; a [CuckooFilterStore] can. Legacy command, kept for
+// compatibility: ferricstore2 does not support it.
 type BloomFilterStore struct{ client *Client }
 
 // Reserve creates a filter for about capacity values with the given rate of
@@ -256,7 +256,7 @@ func (s *BloomFilterStore) Exists(ctx context.Context, key string, element any) 
 //	taken, err := inUse.Exists(ctx, "names-in-use", "mira") // true
 //	_, err = inUse.Del(ctx, "names-in-use", "mira")
 //
-// Needs the FerricStore (Elixir) server; ferricstore2 has only Flows.
+// Legacy command, kept for compatibility: ferricstore2 does not support it.
 type CuckooFilterStore struct{ client *Client }
 
 // Reserve creates a filter for about capacity values, at most 1,073,741,824. A
@@ -314,8 +314,8 @@ func (s *CuckooFilterStore) Exists(ctx context.Context, key string, element any)
 //	}
 //	counts, err := views.Query(ctx, "views:today", "/pricing")
 //
-// To find the most frequent values use a [TopKStore]. Needs the FerricStore
-// (Elixir) server; ferricstore2 has only Flows.
+// To find the most frequent values use a [TopKStore]. Legacy command, kept for
+// compatibility: ferricstore2 does not support it.
 type CountMinSketchStore struct{ client *Client }
 
 // InitByDim creates a sketch of a given size: a larger width makes errors
@@ -368,7 +368,7 @@ func (s *CountMinSketchStore) IncrBy(ctx context.Context, key string, item any, 
 //	}
 //	best, err := searches.ListWithCount(ctx, "searches")
 //
-// Needs the FerricStore (Elixir) server; ferricstore2 has only Flows.
+// Legacy command, kept for compatibility: ferricstore2 does not support it.
 type TopKStore struct{ client *Client }
 
 // Reserve creates a list of the k most frequent values, k at most 100,000. A
@@ -426,7 +426,7 @@ func (s *TopKStore) Add(ctx context.Context, key string, items ...any) ([]any, e
 //	}
 //	estimates, err := times.Quantile(ctx, "latency:checkout", 0.5, 0.99)
 //
-// Needs the FerricStore (Elixir) server; ferricstore2 has only Flows.
+// Legacy command, kept for compatibility: ferricstore2 does not support it.
 type TDigestStore struct{ client *Client }
 
 // Create makes an empty digest. compression trades space for accuracy, from 1

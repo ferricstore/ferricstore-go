@@ -129,8 +129,9 @@ func main() {
 
 ## This server cannot do that
 
-`ERR command SET is not supported by this server` means you called a legacy
-key-value command against `ferricstore2`, which is workflow-only
+`ERR FSNP opcode 0x0102 is not supported by this server`, or `ERR command INCR is
+not supported by this server` for a command without a compact form, means that you
+called a legacy key-value command. `ferricstore2` has Flows only
 ([The server](concepts.md#the-server)).
 
 `ERR native unsupported opcode`, `ErrFlowPushUnsupported`,

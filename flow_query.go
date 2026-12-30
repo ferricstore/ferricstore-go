@@ -23,14 +23,14 @@ const (
 type FlowQueryPage struct {
 	// HasMore is true when more records follow this page.
 	HasMore bool
-	// Cursor is where the next page starts. Send the same query again with
-	// CURSOR @cursor before RETURN and this as the parameter "cursor". It lasts
-	// five minutes on ferricstore2.
+	// Cursor is where the next page starts. Send the same query again with CURSOR
+	// @cursor before RETURN and this as the parameter "cursor". It lasts five
+	// minutes.
 	Cursor string
 }
 
-// FlowQueryQuality says how far you can rely on an answer: ferricstore2 reads
-// the records themselves, FerricStore an index that follows them.
+// FlowQueryQuality says how far you can rely on an answer. ferricstore2 reads
+// the records themselves.
 type FlowQueryQuality struct {
 	// Exactness is "authoritative" when the records themselves were read, and
 	// "projected_exact" when it was an exact index of them.
@@ -550,8 +550,7 @@ type FlowQueryIndexStatus struct {
 // A page or a count needs exactly one partition_key, a page also ORDER BY with
 // a direction and LIMIT 1 to 100. For the next page add CURSOR @cursor before
 // RETURN, with Page.Cursor as the parameter. A mistake in the query gives a
-// [FlowQueryError]. On FerricStore a Flow is found a moment after it was
-// written, on ferricstore2 at once.
+// [FlowQueryError]. A Flow is found as soon as it was written.
 //
 // [Client.List] and [Client.Search] need no query text and cover the common
 // cases, [Client.Get] reads one Flow with its payload, and [ProjectFlowQuery]

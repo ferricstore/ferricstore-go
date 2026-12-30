@@ -143,8 +143,5 @@ their leases end, also after the next start.
 
 ## In tests
 
-`startNode(t.TempDir())` gives a test a real server of its own, in a directory that
-goes away with the test. A test of tomorrow's reminder should not take a day: add
-`"--client-clock", "true"` to the arguments, and the node takes the time from the
-`NowMS` of each call. Create the reminder, then claim with a `NowMS` of tomorrow.
-Never set this flag for real work.
+A node in a temporary directory gives a test a real server of its own. [Testing](testing.md)
+has the code for it, and shows how to test tomorrow's reminder without waiting a day.

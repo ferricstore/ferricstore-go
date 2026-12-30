@@ -30,8 +30,8 @@ import (
 //	}
 //
 // After a lost connection it connects again and repeats its subscriptions.
-// Needs the FerricStore (Elixir) server; ferricstore2 has only Flows. It works
-// on native connections, not over HTTP.
+// Legacy command, kept for compatibility: ferricstore2 does not support it. It
+// works on native connections, not over HTTP.
 type PubSub struct {
 	// exec retains the originally selected executor for compatibility with
 	// package-internal diagnostics. Runtime operations use currentExec so a
@@ -487,7 +487,7 @@ func (p *PubSub) UnsubscribeEvents(ctx context.Context, events ...string) (Event
 //	defer cancel()
 //	_, _ = subscription.NextEvent(wait) // woken, or five seconds passed: claim now
 //
-// Needs the FerricStore (Elixir) server. On ferricstore2 use
+// Kept for compatibility: ferricstore2 does not support it. Use
 // [Client.OpenPushSubscription], which delivers the claimed Flows themselves.
 func (p *PubSub) SubscribeFlowWake(ctx context.Context, opt FlowWakeSubscriptionOptions) (EventSubscription, error) {
 	if err := validateFlowWakeSubscriptionOptions(opt); err != nil {

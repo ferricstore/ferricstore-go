@@ -170,25 +170,101 @@ func (r *rules) advice(state string) string {
 }
 
 func (r *rules) firstState() {
-	flow := r.flow
-	if flow.first == nil || len(flow.handlers) == 0 || !flow.madeHere {
+	if len(r.handled) == 0 {
 		return
 	}
-	at := slices.IndexFunc(flow.first.texts, r.needsHandler)
-	if at < 0 || r.everyStartNamesItsState() {
-		return
+	isTold := false
+	for _, flow := range append(r.family(), r.starters...) {
+		first := r.missingFirst(flow)
+		if first == "" {
+			continue
+		}
+		isTold = isTold || first == firstState && len(flow.handlers) > 0
+		if flow == r.flow || slices.Contains(r.starters, flow) {
+			r.firstMissing = true
+			r.wrongFirst(flow, first)
+		}
 	}
-	r.firstMissing = true
-	first := flow.first.texts[at]
+	for _, each := range r.begins {
+		if at := slices.IndexFunc(each.states.texts, r.needsHandler); at >= 0 && (each.isNamed || !isTold) {
+			r.firstMissing = true
+			r.wrongBegin(each, each.states.texts[at])
+		}
+	}
+}
+
+// missingFirst returns the state without a handler that Flows of a workflow start
+// in, or "".
+func (r *rules) missingFirst(flow *workflow) string {
+	if flow.first == nil || !flow.madeHere || !r.usesFirst(flow) {
+		return ""
+	}
+	if at := slices.IndexFunc(flow.first.texts, r.needsHandler); at >= 0 {
+		return flow.first.texts[at]
+	}
+	return ""
+}
+
+// usesFirst is false when no Flow starts in the first state of a workflow, as far
+// as the calls that start Flows can be read.
+func (r *rules) usesFirst(flow *workflow) bool {
+	starts := r.starts()
+	uses := func(each start) bool { return !each.namesAState && (each.flow == flow || each.flow == nil) }
+	own := slices.ContainsFunc(starts, func(each start) bool { return each.flow == flow })
+	if len(flow.handlers) == 0 && len(flow.unread) == 0 { // It is there to start Flows.
+		return own && slices.ContainsFunc(starts, func(each start) bool { return each.flow == flow && !each.namesAState }) ||
+			!own && !flow.firstIsEmpty
+	}
+	return len(starts) == 0 || slices.ContainsFunc(starts, uses)
+}
+
+func (r *rules) wrongFirst(flow *workflow, first string) {
 	said := text{
 		fmt.Sprintf(`Flows start in "%s", which has no handler`, first),
 		"no worker takes a new Flow, so nothing happens", r.advice(first),
 	}
 	if flow.firstIsEmpty {
 		said.message = fmt.Sprintf(`no first state is given, so Flows start in "%s", with no handler`, first)
-		said.fix = fmt.Sprintf(`give Workflow the first state, such as "%s"`, flow.order[0])
+		said.fix = fmt.Sprintf(`give Workflow the first state, such as "%s"`, r.firstHandler())
 	}
-	r.add("FLOW002", severityOf(flow.first.sure && r.isAllRead(first, nil)), flow.place, first, said)
+	isSure := flow.first.sure && r.isAllRead(first, []edge{{place: flow.place}})
+	r.add("FLOW002", severityOf(isSure), flow.place, first, said)
+}
+
+func (r *rules) wrongBegin(one begin, state string) {
+	said := text{
+		fmt.Sprintf(`this starts a Flow of type "%s" in "%s", which has no handler`, one.flowType, state),
+		"no worker takes it, so nothing happens", r.advice(state),
+	}
+	if one.isChild {
+		said.message = fmt.Sprintf(`this child of type "%s" starts in "%s", which has no handler`, one.flowType, state)
+		said.why = "no worker takes the child, and its parent waits for ever"
+	}
+	if !one.isNamed {
+		said.fix = fmt.Sprintf(`name the state, State: "%s", or use Workflow.Start, which knows the first one`, r.begin())
+	}
+	isSure := one.states.sure && r.isAllRead(state, []edge{{place: one.place}})
+	r.add("FLOW002", severityOf(isSure), one.place, state, said)
+}
+
+// begin returns the state with a handler that Flows start in, as far as anybody
+// can tell.
+func (r *rules) begin() string {
+	for _, flow := range append(r.starters, r.flow) {
+		if flow.first != nil && r.handled[flow.first.texts[0]] {
+			return flow.first.texts[0]
+		}
+	}
+	return r.firstHandler()
+}
+
+func (r *rules) firstHandler() string {
+	for _, flow := range r.family() {
+		if len(flow.order) > 0 {
+			return flow.order[0]
+		}
+	}
+	return ""
 }
 
 func (r *rules) firstStateOfChildren() {
@@ -209,16 +285,13 @@ func (r *rules) firstStateOfChildren() {
 	})
 }
 
-// everyStartNamesItsState is true when no Flow uses the first state.
-func (r *rules) everyStartNamesItsState() bool {
-	starts := r.starts()
-	return len(starts) > 0 && !slices.ContainsFunc(starts, func(each start) bool { return !each.namesAState })
-}
-
-// starts returns the calls that start Flows of this workflow.
+// starts returns the calls that start Flows of this type.
 func (r *rules) starts() []start {
 	return slices.DeleteFunc(slices.Clone(r.flows.starts), func(each start) bool {
-		return each.flow != r.flow && (each.flow != nil || each.flowType == "" || each.flowType != r.flow.flowType)
+		if each.flow != nil {
+			return each.flow != r.flow && !slices.Contains(r.starters, each.flow)
+		}
+		return each.flowType == "" || each.flowType != r.flow.flowType
 	})
 }
 
@@ -282,8 +355,16 @@ func (r *rules) entries() (map[string]bool, bool) {
 	for _, each := range r.edges {
 		sources[each.target] = true
 	}
-	for _, state := range flow.first.texts {
-		entries[state], sources[state] = true, true
+	for _, each := range append([]*workflow{flow}, r.starters...) {
+		if each.first == nil {
+			return nil, false
+		}
+		for _, state := range each.first.texts {
+			// A worker may leave out where Flows start: another program starts them.
+			if r.usesFirst(each) || !r.needsHandler(state) {
+				entries[state], sources[state] = true, true
+			}
+		}
 	}
 	for _, each := range r.aboutType(r.flows.entered) {
 		if each.states == nil {
@@ -372,7 +453,7 @@ func (r *rules) unreachedStates() {
 		}
 		r.add("FLOW004", isDoubtful, r.flow.handlers[state].place, state, text{
 			fmt.Sprintf(`no Flow comes to "%s"`, state),
-			fmt.Sprintf(`nothing leads there from "%s"`, r.flow.first.texts[0]),
+			fmt.Sprintf(`nothing leads there from "%s"`, r.begin()),
 			"go to it from another state, or remove it when no Flow is in it any more",
 		})
 	}

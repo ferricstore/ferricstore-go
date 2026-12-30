@@ -9,8 +9,8 @@ import (
 )
 
 // Type returns what a key holds: "string", "hash", "list", "set", "zset",
-// "stream", or "none" when it does not exist. Needs the FerricStore (Elixir)
-// server.
+// "stream", or "none" when it does not exist. Legacy command, kept for
+// compatibility: ferricstore2 does not support it.
 //
 //	kind, err := client.Type(ctx, "cart:17")
 //	if err != nil {
@@ -25,7 +25,8 @@ func (c *Client) Type(ctx context.Context, key string) (string, error) {
 }
 
 // RandomKey returns the name of any one key, to look at what a store holds. A
-// store without keys gives [ErrNil]. Needs the FerricStore (Elixir) server.
+// store without keys gives [ErrNil]. Legacy command, kept for compatibility:
+// ferricstore2 does not support it.
 //
 //	key, err := client.RandomKey(ctx)
 //	if errors.Is(err, ferricstore.ErrNil) {
@@ -51,7 +52,7 @@ func (c *Client) RandomKey(ctx context.Context) (string, error) {
 //	fmt.Println(len(step[1].([]any)), "keys in this step")
 //
 // The cursor that comes back is text, so continue with [Client.ScanCursor].
-// Needs the FerricStore (Elixir) server.
+// Legacy command, kept for compatibility: ferricstore2 does not support it.
 func (c *Client) Scan(ctx context.Context, cursor int64, match string, count *int) (any, error) {
 	return c.scanCursor(ctx, cursor, match, count)
 }
@@ -96,8 +97,8 @@ func (c *Client) scanCursor(ctx context.Context, cursor any, match string, count
 	return decodeKeyScan(value, err)
 }
 
-// DBSize returns how many keys the server holds. Needs the FerricStore (Elixir)
-// server.
+// DBSize returns how many keys the server holds. Legacy command, kept for
+// compatibility: ferricstore2 does not support it.
 //
 //	before, err := client.DBSize(ctx)
 //	if err != nil {
@@ -111,8 +112,8 @@ func (c *Client) DBSize(ctx context.Context) (int64, error) {
 
 // Keys returns every key that matches a pattern, where * stands for any text
 // and "" for all keys. It reads the whole answer into memory, so use it on a
-// small store or with a narrow prefix, and [Client.Scan] otherwise. Needs the
-// FerricStore (Elixir) server.
+// small store or with a narrow prefix, and [Client.Scan] otherwise. Legacy
+// command, kept for compatibility: ferricstore2 does not support it.
 //
 //	keys, err := client.Keys(ctx, "session:user-42:*")
 func (c *Client) Keys(ctx context.Context, pattern string) ([]string, error) {
@@ -120,8 +121,9 @@ func (c *Client) Keys(ctx context.Context, pattern string) ([]string, error) {
 	return stringArray(value, err)
 }
 
-// Unlink removes keys and returns how many existed. On FerricStore it is the
-// same as [Client.Delete].
+// Unlink removes keys and returns how many existed. It is the same as
+// [Client.Delete]. Legacy command, kept for compatibility: ferricstore2 does not
+// support it.
 //
 //	removed, err := client.Unlink(ctx, "cart:17", "cart:18")
 func (c *Client) Unlink(ctx context.Context, keys ...string) (int64, error) {
@@ -130,8 +132,8 @@ func (c *Client) Unlink(ctx context.Context, keys ...string) (int64, error) {
 
 // Delete removes keys of any type and returns how many existed. No keys is no
 // error and returns 0. On a cluster the keys of one call must live on one
-// shard, unless [WithTopologyCrossShardWritePolicy] allows more. Needs the
-// FerricStore (Elixir) server.
+// shard, unless [WithTopologyCrossShardWritePolicy] allows more. Legacy
+// command, kept for compatibility: ferricstore2 does not support it.
 //
 //	removed, err := client.Delete(ctx, "{cart:17}:items", "{cart:17}:total")
 //	if err != nil {
@@ -156,7 +158,8 @@ func (c *Client) keyWrite(ctx context.Context, command string, keys ...string) (
 
 // Rename gives a key another name and overwrites a key that has the new name. A
 // missing key is an error, "no such key". It works for keys of every type, and
-// both names must share a hash slot. Needs the FerricStore (Elixir) server.
+// both names must share a hash slot. Legacy command, kept for compatibility:
+// ferricstore2 does not support it.
 //
 //	// Build the new list aside, then put it in place at once.
 //	if err := client.KV().Set(ctx, "{prices}:next", "..."); err != nil {
@@ -182,7 +185,8 @@ func (c *Client) RenameNX(ctx context.Context, key, newKey string) (bool, error)
 
 // Copy duplicates a key of any type. Without replace it returns false when the
 // destination exists; it also returns false when the source is missing. Both
-// names must share a hash slot. Needs the FerricStore (Elixir) server.
+// names must share a hash slot. Legacy command, kept for compatibility:
+// ferricstore2 does not support it.
 //
 //	copied, err := client.Copy(ctx, "{prices}:current", "{prices}:backup", true)
 func (c *Client) Copy(ctx context.Context, source, destination string, replace bool) (bool, error) {
@@ -195,8 +199,7 @@ func (c *Client) Copy(ctx context.Context, source, destination string, replace b
 }
 
 // Ping checks that the server answers, and that the password is right. It
-// returns "PONG", or the message you give. It works on both servers, so it fits
-// a readiness check.
+// returns "PONG", or the message you give. It fits a readiness check.
 //
 //	ready, cancel := context.WithTimeout(ctx, 2*time.Second)
 //	defer cancel()
@@ -216,8 +219,8 @@ func (c *Client) Ping(ctx context.Context, message ...string) (string, error) {
 }
 
 // Echo returns the message, which tests that text of your choice arrives
-// unchanged. Use [Client.Ping] for a health check. Needs the FerricStore
-// (Elixir) server.
+// unchanged. Use [Client.Ping] for a health check. Legacy command, kept for
+// compatibility: ferricstore2 does not support it.
 //
 //	reply, err := client.Echo(ctx, "żółć")
 func (c *Client) Echo(ctx context.Context, message string) (string, error) {
@@ -228,7 +231,8 @@ func (c *Client) Echo(ctx context.Context, message string) (string, error) {
 // ServerInfo returns facts about the server as a map, such as
 // "ferricstore_version" and "uptime_in_seconds". A section limits it: server,
 // clients, memory, keyspace, stats, persistence, replication, cpu, raft,
-// bitcask, ferricstore, or all. Needs the FerricStore (Elixir) server.
+// bitcask, ferricstore, or all. Legacy command, kept for compatibility:
+// ferricstore2 does not support it.
 //
 //	info, err := client.ServerInfo(ctx, "server")
 //	if err != nil {
@@ -251,8 +255,8 @@ func (c *Client) ServerInfo(ctx context.Context, section ...string) (map[string]
 }
 
 // FlushDB deletes every key of the server. Use it only in tests. mode may be
-// "", "ASYNC" or "SYNC", and all three wait until the keys are gone. Needs the
-// FerricStore (Elixir) server.
+// "", "ASYNC" or "SYNC", and all three wait until the keys are gone. Legacy
+// command, kept for compatibility: ferricstore2 does not support it.
 //
 //	if os.Getenv("APP_ENV") != "test" {
 //		return errors.New("refusing to empty a real store")
@@ -279,8 +283,8 @@ func (c *Client) FlushAll(ctx context.Context, mode string) error {
 }
 
 // CommandInfo describes commands: name, number of arguments, flags, and where
-// the keys are. An unknown command gives nil at its position. Needs the
-// FerricStore (Elixir) server.
+// the keys are. An unknown command gives nil at its position. Legacy command,
+// kept for compatibility: ferricstore2 does not support it.
 //
 //	details, err := client.CommandInfo(ctx, "GET", "FLOW.CREATE")
 func (c *Client) CommandInfo(ctx context.Context, names ...string) (any, error) {
@@ -291,8 +295,8 @@ func (c *Client) CommandInfo(ctx context.Context, names ...string) (any, error) 
 	return c.typedReply(ctx, args...)
 }
 
-// CommandCount returns how many commands the server knows. Needs the
-// FerricStore (Elixir) server.
+// CommandCount returns how many commands the server knows. Legacy command, kept
+// for compatibility: ferricstore2 does not support it.
 //
 //	count, err := client.CommandCount(ctx)
 func (c *Client) CommandCount(ctx context.Context) (int64, error) {
@@ -302,7 +306,7 @@ func (c *Client) CommandCount(ctx context.Context) (int64, error) {
 
 // CommandList returns the names of all commands the server knows, in lower
 // case. Use it to find out whether a server has a command before you depend on
-// it. Needs the FerricStore (Elixir) server.
+// it. Legacy command, kept for compatibility: ferricstore2 does not support it.
 //
 //	names, err := client.CommandList(ctx)
 //	if err != nil {
@@ -315,7 +319,8 @@ func (c *Client) CommandList(ctx context.Context) ([]string, error) {
 }
 
 // CommandDocs returns pairs of a command name and a list with its one-line
-// summary. Needs the FerricStore (Elixir) server.
+// summary. Legacy command, kept for compatibility: ferricstore2 does not
+// support it.
 //
 //	docs, err := client.CommandDocs(ctx, "GET")
 //	if err != nil {
@@ -331,7 +336,8 @@ func (c *Client) CommandDocs(ctx context.Context, names ...string) (any, error) 
 }
 
 // CommandGetKeys returns which arguments of a command are keys, which a proxy
-// or a permission check needs to know. Needs the FerricStore (Elixir) server.
+// or a permission check needs to know. Legacy command, kept for compatibility:
+// ferricstore2 does not support it.
 //
 //	keys, err := client.CommandGetKeys(ctx, "MSET", "a", 1, "b", 2)
 //	if err != nil {
@@ -345,8 +351,8 @@ func (c *Client) CommandGetKeys(ctx context.Context, command ...any) (any, error
 }
 
 // ConfigGet returns the server settings whose names match a pattern, as a flat
-// list of name, value, name, value. Needs the FerricStore (Elixir) server and
-// an administrator.
+// list of name, value, name, value. Legacy command, kept for compatibility:
+// ferricstore2 does not support it.
 //
 //	settings, err := client.ConfigGet(ctx, "slowlog-*")
 //	if err != nil {
@@ -362,8 +368,8 @@ func (c *Client) ConfigGet(ctx context.Context, pattern string) (any, error) {
 
 // ConfigSet changes a server setting while the server runs. The change is lost
 // at the next restart unless you call [Client.ConfigRewrite]. Some settings can
-// only be read, and those give an error. Needs the FerricStore (Elixir) server
-// and an administrator.
+// only be read, and those give an error. Legacy command, kept for
+// compatibility: ferricstore2 does not support it.
 //
 //	// Log every command that takes longer than 20 ms; the unit is microseconds.
 //	err := client.ConfigSet(ctx, "slowlog-log-slower-than", "20000")
@@ -372,8 +378,8 @@ func (c *Client) ConfigSet(ctx context.Context, parameter, value string) error {
 }
 
 // ConfigResetStat sets the counters of the server to 0 and empties the slow
-// log, to measure from now on. Needs the FerricStore (Elixir) server and an
-// administrator.
+// log, to measure from now on. Legacy command, kept for compatibility:
+// ferricstore2 does not support it.
 //
 //	// before a load test
 //	err := client.ConfigResetStat(ctx)
@@ -382,8 +388,8 @@ func (c *Client) ConfigResetStat(ctx context.Context) error {
 }
 
 // ConfigRewrite saves changes made with [Client.ConfigSet], so that they
-// survive a restart. Needs the FerricStore (Elixir) server and an
-// administrator.
+// survive a restart. Legacy command, kept for compatibility: ferricstore2 does
+// not support it.
 //
 //	if err := client.ConfigSet(ctx, "slowlog-log-slower-than", "20000"); err != nil {
 //		return err
@@ -395,7 +401,8 @@ func (c *Client) ConfigRewrite(ctx context.Context) error {
 
 // ClientSetName names the connection for the server's list of clients. The name
 // is lost when the client connects again, so [WithNativeClientName] is the
-// better way. Needs the FerricStore (Elixir) server.
+// better way. Legacy command, kept for compatibility: ferricstore2 does not
+// support it.
 //
 //	err := client.ClientSetName(ctx, "invoice-import")
 func (c *Client) ClientSetName(ctx context.Context, name string) error {
@@ -403,7 +410,8 @@ func (c *Client) ClientSetName(ctx context.Context, name string) error {
 }
 
 // ClientInfo returns what the server knows about this connection: "id", "addr",
-// "name" and "age". Needs the FerricStore (Elixir) server.
+// "name" and "age". Legacy command, kept for compatibility: ferricstore2 does
+// not support it.
 //
 //	info, err := client.ClientInfo(ctx)
 //	if err != nil {
@@ -457,8 +465,8 @@ func (c *Client) ACLSetUser(ctx context.Context, username string, rules ...strin
 }
 
 // ACLDelUser deletes a user; its open connections lose their rights. It returns
-// 1 when the user existed. A user that does not exist gives 0 on ferricstore2
-// and an error on FerricStore. Needs an administrator.
+// 1 when the user existed. A user that does not exist gives 0. Needs an
+// administrator.
 //
 //	_, err := client.ACLDelUser(ctx, "reports")
 func (c *Client) ACLDelUser(ctx context.Context, username string) (int64, error) {
@@ -466,9 +474,9 @@ func (c *Client) ACLDelUser(ctx context.Context, username string) (int64, error)
 	return boundedCountResponse("ACL DELUSER", 1, value, err)
 }
 
-// ACLGetUser returns the rights of one user, such as "commands", "keys" and
-// "channels". An unknown user gives an empty map on FerricStore and an error on
-// ferricstore2. Needs an administrator.
+// ACLGetUser returns the rights of one user: "enabled", "keys", "rules" and
+// hashes as "passwords". An unknown user gives an error. Needs an
+// administrator.
 //
 //	user, err := client.ACLGetUser(ctx, "reports")
 //	if err != nil {
@@ -523,10 +531,7 @@ func (c *Client) ACLWhoAmI(ctx context.Context) (string, error) {
 }
 
 // ACLLoad replaces the users with those in the server's ACL file, and drops
-// changes that were not saved. Give the user "default" a password before you
-// save and load: on FerricStore a default user without one cannot sign in after
-// a load, and that locks out every client without a password. Needs an
-// administrator.
+// changes that were not saved. Needs an administrator.
 //
 //	// someone changed the ACL file by hand
 //	err := client.ACLLoad(ctx)
@@ -625,8 +630,8 @@ func (c *Client) GetQuota(ctx context.Context, namespace string) (any, error) {
 }
 
 // QuotaUsage returns how much of its quota a namespace uses, under "usage".
-// Numbers the server does not measure are nil. Needs the FerricStore (Elixir)
-// server.
+// Numbers the server does not measure are nil. Legacy command, kept for
+// compatibility: ferricstore2 does not support it.
 //
 //	usage, err := client.QuotaUsage(ctx, "tenant:acme")
 func (c *Client) QuotaUsage(ctx context.Context, namespace string) (any, error) {
@@ -635,7 +640,8 @@ func (c *Client) QuotaUsage(ctx context.Context, namespace string) (any, error) 
 }
 
 // ClusterInfo returns "capabilities" and "health" of the server in one call,
-// for a dashboard. Needs the FerricStore (Elixir) server.
+// for a dashboard. Legacy command, kept for compatibility: ferricstore2 does
+// not support it.
 //
 //	info, err := client.ClusterInfo(ctx)
 //	if err != nil {
@@ -652,7 +658,7 @@ func (c *Client) ClusterInfo(ctx context.Context) (map[string]any, error) {
 
 // NamespaceUsage returns the use of one key prefix: "keys", "bytes",
 // "flow_count" and "ops_per_sec", each nil when the server does not measure it.
-// Needs the FerricStore (Elixir) server.
+// Legacy command, kept for compatibility: ferricstore2 does not support it.
 //
 //	usage, err := client.NamespaceUsage(ctx, "tenant:acme")
 //	if err != nil {
@@ -667,14 +673,12 @@ func (c *Client) NamespaceUsage(ctx context.Context, prefix string) (map[string]
 	return normalizedAdminMap(value)
 }
 
-// TelemetryFlowQuery sends the old command FERRICSTORE.TELEMETRY FLOW_QUERY,
-// which only the FerricStore (Elixir) server has.
+// TelemetryFlowQuery sends the old command FERRICSTORE.TELEMETRY FLOW_QUERY.
 //
 //	flows, err := client.TelemetryFlowQuery(ctx, map[string]any{"type": "email"})
 //
-// Deprecated: FERRICSTORE.TELEMETRY is an old Elixir-only command, unsupported
-// on ferricstore2 and embedded nodes. Use [Client.FlowQuery], which runs
-// FLOW.QUERY (FQL1) and works on both servers.
+// Deprecated: ferricstore2 and embedded nodes do not support
+// FERRICSTORE.TELEMETRY. Use [Client.FlowQuery], which runs FLOW.QUERY (FQL1).
 func (c *Client) TelemetryFlowQuery(ctx context.Context, attrs map[string]any) ([]any, error) {
 	args := []any{"FERRICSTORE.TELEMETRY", "FLOW_QUERY"}
 	pairs, err := managementPairArgs(attrs)
@@ -689,14 +693,12 @@ func (c *Client) TelemetryFlowQuery(ctx context.Context, attrs map[string]any) (
 	return adminArrayResponse(value)
 }
 
-// FlowHistory sends the old command FERRICSTORE.TELEMETRY FLOW_HISTORY, which
-// only the FerricStore (Elixir) server has.
+// FlowHistory sends the old command FERRICSTORE.TELEMETRY FLOW_HISTORY.
 //
 //	events, err := client.FlowHistory(ctx, "order-1001", nil)
 //
-// Deprecated: FERRICSTORE.TELEMETRY is an old Elixir-only command, unsupported
-// on ferricstore2 and embedded nodes. Use [Client.History], which runs
-// FLOW.HISTORY and works on both servers.
+// Deprecated: ferricstore2 and embedded nodes do not support
+// FERRICSTORE.TELEMETRY. Use [Client.History], which runs FLOW.HISTORY.
 func (c *Client) FlowHistory(ctx context.Context, id string, attrs map[string]any) ([]any, error) {
 	args := []any{"FERRICSTORE.TELEMETRY", "FLOW_HISTORY", id}
 	pairs, err := managementPairArgs(attrs)

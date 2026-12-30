@@ -130,13 +130,20 @@ func (r *reader) whenNil(node ast.Expr, here *point, frame *frame) (isNot, is *p
 	if !isHeld {
 		return here, here
 	}
-	isNothing := func(each *outcome) bool { return each.kind == nothing }
-	return here.with(object, slices.DeleteFunc(slices.Clone(outcomes), isNothing)),
-		here.with(object, slices.DeleteFunc(slices.Clone(outcomes), func(each *outcome) bool { return !isNothing(each) }))
+	return here.with(object, withoutNothing(outcomes)),
+		here.with(object, slices.DeleteFunc(slices.Clone(outcomes), func(each *outcome) bool { return each.kind != nothing }))
 }
 
-// answers tells what a return gives back.
+// answers tells what a return gives back, or what a deferred function makes of it.
 func (r *reader) answers(node *ast.ReturnStmt, here *point, frame *frame) []result {
+	ends := r.returned(node, here, frame)
+	if len(frame.deferred) == 0 || len(ends) == 0 {
+		return ends
+	}
+	return append(slices.Clone(ends), result{here, frame.deferred, never})
+}
+
+func (r *reader) returned(node *ast.ReturnStmt, here *point, frame *frame) []result {
 	if len(node.Results) == 0 {
 		end := result{point: here}
 		for _, object := range r.named(frame.kind) {
@@ -182,7 +189,7 @@ func (r *reader) answers(node *ast.ReturnStmt, here *point, frame *frame) []resu
 	for _, end := range ends {
 		if chosen >= 0 && (count > 2 || count == 2 && !givesAnError) {
 			// "return nil, false" says by itself that there is no outcome.
-			end.outcomes = slices.DeleteFunc(slices.Clone(end.outcomes), func(each *outcome) bool { return each.kind == nothing })
+			end.outcomes = withoutNothing(end.outcomes)
 		}
 		switch {
 		case !givesAnError:
