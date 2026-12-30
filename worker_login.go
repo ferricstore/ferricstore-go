@@ -288,7 +288,7 @@ func (k *workerLoginKeeper) run() {
 		}
 		if !isTransientLoginError(err) {
 			workerLogger(k.logger).Warn("ferricstore: stopping temporary login renewal after permanent refusal",
-				"username", k.username, "error", err)
+				"username", k.username, "reason", loginPermanentErrorReason(err))
 			return
 		}
 		retryBackoff = nextLoginRetryBackoff(retryBackoff, k.retryInitial, k.retryMax)
@@ -449,4 +449,25 @@ func isTransientLoginError(err error) bool {
 	return strings.Contains(lower, "busy") ||
 		strings.Contains(lower, "reroute") ||
 		strings.Contains(lower, "flow store unavailable")
+}
+
+// loginPermanentErrorReason maps a permanent renewal error to a fixed label so
+// raw transport or client errors (which might carry request metadata) are never
+// written directly to logs.
+func loginPermanentErrorReason(err error) string {
+	if err == nil {
+		return "none"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "context_canceled"
+	}
+	lower := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(lower, "unknown subcommand"), strings.Contains(lower, "unknown command"):
+		return "unsupported_server"
+	case strings.Contains(lower, "cluster.upgrade finalize"), strings.Contains(lower, "format level"):
+		return "upgrade_not_finalized"
+	default:
+		return "server_refused"
+	}
 }
