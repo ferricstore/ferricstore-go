@@ -32,6 +32,9 @@ type PolicySnapshot struct {
 	IndexedAttributes []string
 	// IndexedStateMeta is the state fact that searches can use.
 	IndexedStateMeta string
+	// Archive is the S3 archive class configured for this type's finished
+	// Flows, or empty when this type is not archived.
+	Archive string
 	// Governance holds the limits and rules set for the type; it is empty when
 	// there are none.
 	Governance map[string]any

@@ -64,6 +64,10 @@ func decodePolicySnapshot(value any, expectedType, expectedState string) (Policy
 	if err != nil {
 		return PolicySnapshot{}, err
 	}
+	archive, err := policySnapshotText(policy, "archive", false)
+	if err != nil {
+		return PolicySnapshot{}, err
+	}
 	states, err := decodePolicyStates(policy["states"])
 	if err != nil {
 		return PolicySnapshot{}, err
@@ -79,6 +83,7 @@ func decodePolicySnapshot(value any, expectedType, expectedState string) (Policy
 		Retention:         retention,
 		IndexedAttributes: indexedAttributes,
 		IndexedStateMeta:  indexedStateMeta,
+		Archive:           archive,
 		Governance:        governance,
 		States:            states,
 		Raw:               policy,

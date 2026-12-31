@@ -202,7 +202,7 @@ sent.
 
 ## The server
 
-The SDK targets **`ferricstore2`**, the Rust workflow server (`v0.2.17`). It ships
+The SDK targets **`ferricstore2`**, the Rust workflow server (`v0.2.18`). It ships
 as one binary, keeps Flows, schedules, governance, FQL queries and forks on disk,
 supports `Release`/`Drain`, [push](push.md) delivery and preferred partitions, and
 can run standalone, as a 3-node cluster, or as a [child process](embedded.md) of

@@ -197,6 +197,9 @@ func (e *NativeExecutor) closeConnLocked() error {
 	e.flow = nil
 	e.responseCodecs = nativeResponseCodecs{}
 	e.claimPreference = false
+	e.claimStatePreference = false
+	e.workerHeartbeat = false
+	e.flowArchive = false
 	e.resetWaitingLanesLocked()
 	if e.connectionDone != nil {
 		close(e.connectionDone)

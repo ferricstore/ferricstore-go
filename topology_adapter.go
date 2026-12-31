@@ -7,6 +7,17 @@ import (
 	"strings"
 )
 
+func (e *TopologyNativeExecutor) checkServerCapability(ctx context.Context, cap nativeServerCapability) error {
+	if cap == nativeCapNone {
+		return nil
+	}
+	adapter, err := e.controlAdapter(ctx)
+	if err != nil {
+		return err
+	}
+	return adapter.checkServerCapability(ctx, cap)
+}
+
 func (e *TopologyNativeExecutor) controlDo(ctx context.Context, args ...any) (any, error) {
 	adapter, err := e.controlAdapter(ctx)
 	if err != nil {

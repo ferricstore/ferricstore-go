@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+- Add Preferred States support for `ferricstore2` (`v0.2.18` or newer, ADR-066):
+  `ClaimDueOptions.PreferStates`, `WorkerOptions.PreferStates`, and
+  `WorkerOptions.PreferStatesFunc`, with compact binary (`0x40` / `0xC0`) and
+  text (`PREFER_STATES`) wire encodings, local validation (1..16 unique
+  non-empty states, rejecting `"running"` and `"any"`, validating against
+  `State`/`States`, and enforcing `max(1, len(PreferPartitions)) * max(1, len(PreferStates)) <= 64`),
+  and local capability gating via `claim_state_preference`
+  (`ErrClaimStatePreferenceUnsupported`), including mapped HTTP refusals on
+  older servers.
+- Add Worker Heartbeat and opt-in Worker Pool support for `ferricstore2`
+  (`v0.2.18` or newer, ADR-067): `Client.WorkerHeartbeat` (`0x0263`),
+  `Client.WorkerLeave` (`0x0264`), and `Client.ListWorkers` (`0x0265`),
+  leader-routed in `TopologyNativeExecutor` and locally gated on
+  `worker_heartbeat` (`ErrWorkerHeartbeatUnsupported`), plus opt-in
+  `WorkerPoolOptions` on `WorkerOptions` (`QueueWorker` and `WorkflowWorker`)
+  and `PushSubscriptionOptions` (`FlowPushSubscription`) with periodic
+  `TTLMS / 3` heartbeats, settling-aware partition adoption, automatic slicing
+  to `min(16, 64 / max(1, len(PreferStates)))`, zero-drop subscribe-before-unsubscribe
+  push rotation (`FlowPushSubscription.UpdatePreferences`), and clean
+  `FLOW.WORKER_LEAVE` after draining held Flows.
+- Add S3 Flow Archive support for `ferricstore2` (`v0.2.18` or newer, ADR-068):
+  type-level `PolicyOptions.Archive` / `PolicyOptions.ClearArchive` and
+  `PolicySnapshot.Archive`; `Client.ArchiveStatus` (`0x0266`),
+  `Client.ArchiveGet` (`0x0267`), `Client.ArchiveList` (`0x0268`),
+  `Client.IterArchiveList` / `ArchiveListIterator` (paging across empty pages
+  with non-empty cursors and deduplicating `(PartitionKey, ID, Version)`),
+  `Client.ArchiveRestore` (`0x0269`, classifying `ErrArchiveAlreadyExists`,
+  `ErrArchiveNotFound`, `ErrArchiveLaterRunUncertain`, and `ErrArchiveBusy` via
+  `ArchiveError`), and `Client.ArchiveErase` (`0x026A`, defaulting to a 60s
+  timeout when `ctx` has no deadline); locally gated on `flow_archive`
+  (`ErrFlowArchiveUnsupported`) with leader routing for status/restore/erase
+  and any-member routing for get/list.
+- Update `scripts/ensure-ferricstore2.sh` and CI integration workflows to
+  `ferricstore2` `v0.2.18`.
+
 ## 0.23.0 - 2026-12-31
 
 - Add temporary logins API for `ferricstore2` (`v0.2.17` or newer):

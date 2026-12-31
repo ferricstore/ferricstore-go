@@ -584,9 +584,17 @@ type ClaimDueOptions struct {
 	// first; the others follow once those have none due (ferricstore2 0.2.12
 	// or newer). At most 16, each one the claim takes from.
 	PreferPartitions []string
-	// PreferWindowMS bounds the preference: no Flow is passed over for a
-	// preferred one that fell due this many milliseconds or more after it. 0
-	// means the server's default of 60,000.
+	// PreferStates are the states to take Flows from first, best first; the
+	// others follow once those have none due (ferricstore2 0.2.18 or newer).
+	// Up to 16 unique non-empty states, excluding "running" and "any"; when
+	// State or States is set every preferred state must belong to it, and
+	// max(1, len(PreferPartitions)) * max(1, len(PreferStates)) must be at
+	// most 64. With both lists, the partition decides first and the state
+	// second.
+	PreferStates []string
+	// PreferWindowMS bounds PreferPartitions and PreferStates: no Flow is
+	// passed over for a preferred one that fell due this many milliseconds or
+	// more after it. 0 means the server's default of 60,000.
 	PreferWindowMS int64
 }
 

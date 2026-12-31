@@ -10,7 +10,8 @@ const (
 	nativeCompactFlowCreateManyPartitionRequest = 0x96
 	nativeCompactFlowCreateManyMixedRequest     = 0x9E
 	nativeCompactFlowClaimDueRequest            = 0x91
-	nativeCompactClaimPreference                = 0x80 // in the partition mode: window and names follow
+	nativeCompactClaimPreference                = 0x80 // in the partition mode: window and partitions follow
+	nativeCompactClaimStatePreference           = 0x40 // in the partition mode: window and states follow
 	nativeCompactFlowCompleteManyRequest        = 0x92
 	nativeCompactFlowCompleteManyOKRequest      = 0x93
 	nativeCompactNilU32                         = math.MaxUint32
@@ -164,6 +165,22 @@ func buildFlowNativeCommand(name string, args []any) (nativeCommand, bool, error
 		return buildFlowAdminNative(name, nativeOpFlowLimitGet, args, "scope")
 	case "FLOW.LIMIT.LIST":
 		return buildFlowAdminNative(name, nativeOpFlowLimitList, args)
+	case "FLOW.WORKER_HEARTBEAT":
+		return buildFlowWorkerHeartbeatNative(args)
+	case "FLOW.WORKER_LEAVE":
+		return buildFlowWorkerLeaveNative(args)
+	case "FLOW.WORKERS":
+		return buildFlowWorkersNative(args)
+	case "FLOW.ARCHIVE.STATUS":
+		return buildFlowArchiveStatusNative(args)
+	case "FLOW.ARCHIVE.GET":
+		return buildFlowArchiveGetNative(args)
+	case "FLOW.ARCHIVE.LIST":
+		return buildFlowArchiveListNative(args)
+	case "FLOW.ARCHIVE.RESTORE":
+		return buildFlowArchiveRestoreNative(args)
+	case "FLOW.ARCHIVE.ERASE":
+		return buildFlowArchiveEraseNative(args)
 	default:
 		return nativeCommand{}, false, nil
 	}

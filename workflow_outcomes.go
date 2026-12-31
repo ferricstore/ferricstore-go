@@ -30,7 +30,13 @@ func (w *WorkflowWorker) invoke(ctx context.Context, job *heldJob, stateName str
 // does not say what to do.
 func (w *WorkflowWorker) handlerFor(job FlowRecord, asked string, states []string) (string, WorkflowHandler) {
 	state := job.RunState
-	if state == "" || state == asked || asked == "running" {
+	if state == "" {
+		if asked == "" && len(states) == 1 {
+			asked = states[0]
+		}
+		return asked, w.workflow.handlers[asked]
+	}
+	if state == asked || asked == "running" {
 		return asked, w.workflow.handlers[asked]
 	}
 	if !slices.Contains(states, state) {

@@ -76,7 +76,7 @@ jobs:
       - run: govulncheck ./...
 
   integration:
-    name: ferricstore2 v0.2.17 Integration
+    name: ferricstore2 v0.2.18 Integration
     needs: [preflight]
     runs-on: ubuntu-latest
     steps:

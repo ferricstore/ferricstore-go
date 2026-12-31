@@ -14,6 +14,15 @@ func flowRoutingKey(name string, args []any) (any, bool) {
 		// query text and parameter values as opaque data on the client.
 		return nil, false
 	}
+	switch name {
+	case "FLOW.WORKER_HEARTBEAT", "FLOW.WORKER_LEAVE", "FLOW.WORKERS", "FLOW.ARCHIVE.STATUS":
+		// Worker pools live in leader memory and only the leader knows what
+		// waits for the archive; route via shard 0's leader.
+		return topologyRouteSlot(0), true
+	case "FLOW.ARCHIVE.GET", "FLOW.ARCHIVE.LIST":
+		// Any member with store settings answers archive reads.
+		return nil, false
+	}
 	flowArgs := args[1:]
 	if len(flowArgs) == 0 {
 		return nil, false
@@ -180,7 +189,7 @@ func nextFlowOption(name string, args []any, index int) int {
 		return minInt(len(args), index+3)
 	case "ITEMS", "ITEMS_EXT", "ITEMS_MAPS":
 		return len(args)
-	case "PARTITIONS", "PREFER_PARTITIONS":
+	case "PARTITIONS", "PREFER_PARTITIONS", "PREFER_STATES":
 		if index+1 >= len(args) {
 			return len(args)
 		}

@@ -19,6 +19,7 @@ type nativeCommand struct {
 	flags        byte
 	budget       nativeRequestBudget
 	replayPolicy nativeReplayPolicy
+	requiredCap  nativeServerCapability
 }
 
 type nativeJSONCommandArg struct{ value any }
@@ -246,6 +247,8 @@ func blockingCommandBudget(args []any) nativeRequestBudget {
 		if len(values) > 1 {
 			value, unit = values[1], time.Millisecond
 		}
+	case "FLOW.ARCHIVE.ERASE":
+		return nativeRequestBudget{disableDefault: true}
 	case "FLOW.CLAIM_DUE", "FLOW.SCHEDULE.FIRE_DUE":
 		for i := 0; i+1 < len(values); i++ {
 			if strings.EqualFold(asString(values[i]), "BLOCK") || strings.EqualFold(asString(values[i]), "BLOCK_MS") {

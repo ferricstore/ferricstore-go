@@ -73,8 +73,13 @@ can finish in that time.
 
 - Jobs come without their payload. Read it with `Client.Get` when you need it.
 - `Claim` takes `Type`, `Worker`, `State`, the partitions, `LeaseMS`, `Priority` and the
-  [preferred partitions](queues.md#taking-some-work-first). With `Limit`, `BlockMS`, `States`,
-  `Payload` or `Values` the subscription is refused.
+  [preferred partitions and states](queues.md#taking-some-work-first). With `Limit`,
+  `BlockMS`, `States`, `Payload` or `Values` the subscription is refused.
+- With `ferricstore2` `v0.2.18` or newer, set `WorkerPool` on
+  `PushSubscriptionOptions` or call `FlowPushSubscription.UpdatePreferences` to
+  update preferred partitions or states live: the SDK subscribes the new server
+  subscription before unsubscribing the old one so already-delivered Flows are
+  never dropped.
 
 ## When it ends
 

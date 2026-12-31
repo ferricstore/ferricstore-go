@@ -180,6 +180,6 @@ Default behavior matches the Python SDK for normal client usage: one native prot
 
 ## Current Gaps
 
-- `ferricstore2` (`v0.2.17`) is workflow-only; legacy key-value store helpers remain in the Go package only for Go module API compatibility.
+- `ferricstore2` (`v0.2.18`) is workflow-only; legacy key-value store helpers remain in the Go package only for Go module API compatibility.
 - Go autobatching is opt-in through `NewAutoBatchClient` / `AutoBatchExecutor`. The DBOS-style benchmark defaults to FerricFlow batch commands because that is the optimized Go workflow throughput path.
-- Integration tests run against the pinned Rust `ferricstore2` (`v0.2.17`) binary and are kept separate from unit tests.
+- Integration tests run against the pinned Rust `ferricstore2` (`v0.2.18`) binary and are kept separate from unit tests.

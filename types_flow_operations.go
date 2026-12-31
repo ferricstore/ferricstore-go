@@ -251,6 +251,15 @@ type PolicyOptions struct {
 	IndexedStateMeta string
 	// IndexedStateMetaSet sends IndexedStateMeta even when it is empty, clearing the index.
 	IndexedStateMetaSet bool
+	// Archive names the archive class in which finished Flows of this type are
+	// kept in S3 once their retention ends (ferricstore2 0.2.18 or newer).
+	// Type-level only: 1 to 32 lowercase ASCII letters, digits, or hyphens,
+	// excluding "none". Leave empty (with ClearArchive false) to keep any
+	// existing archive class unchanged.
+	Archive string
+	// ClearArchive removes any configured archive class from this type's policy
+	// by sending ARCHIVE NONE (archive: null). Cannot be combined with Archive.
+	ClearArchive bool
 }
 
 // CompleteOptions finishes one claimed Flow. ID and the two tokens of the claim

@@ -15,10 +15,10 @@ until when, what failed and when to try again, and the whole history of it.
 
 ## A worker in one minute
 
-Start `ferricstore2` (`v0.2.17`), on `127.0.0.1:6388`:
+Start `ferricstore2` (`v0.2.18`), on `127.0.0.1:6388`:
 
 ```bash
-VERSION=0.2.17 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
+VERSION=0.2.18 PLATFORM=darwin-arm64  # or darwin-x64, linux-x64, linux-arm64
 curl -L https://github.com/ferricstore/ferricstore2/releases/download/v$VERSION/ferricstore2-v$VERSION-$PLATFORM.tar.gz | tar -xz
 ./ferricstore2-v$VERSION-$PLATFORM/ferricstore2 --data-dir ./flows
 ```
@@ -92,6 +92,7 @@ service.
 | to stay within a budget, protect a slow service, ask a person first | [Budgets, limits, circuits, approvals and effects](docs/governance.md) |
 | jobs the moment they are due | [Push subscriptions](docs/push.md) |
 | to list and count Flows, or see what happened to one | [Queries](docs/queries.md), [History](docs/history.md) |
+| to archive finished Flows to S3, list, restore, or erase them | [Keeping finished Flows in S3](docs/archive.md) |
 | TLS, passwords, HTTP, a cluster | [Connections and configuration](docs/configuration.md) |
 | short-lived worker logins and zero-config self-renewal | [Security and temporary logins](docs/security.md) |
 | no server at all, for a desktop program | [An embedded node](docs/embedded.md) |
@@ -102,11 +103,12 @@ partition and lease in ten minutes.
 
 ## Server
 
-Go SDK 0.23.0 targets `ferricstore2` v0.2.17, the Rust workflow server. It ships
+Go SDK 0.23.0 targets `ferricstore2` v0.2.18, the Rust workflow server. It ships
 as one binary with Flows, durable steps, children, signals, schedules,
-governance, FQL queries, forks, release/drain, preferred partitions, push
-subscriptions, temporary logins with worker self-renewal, and embedded
-child-process execution. See [Versions](docs/configuration.md#versions).
+governance, FQL queries, forks, release/drain, preferred partitions and states,
+worker heartbeats and pools, S3 Flow archiving, push subscriptions, temporary
+logins with worker self-renewal, and embedded child-process execution. See
+[Versions](docs/configuration.md#versions).
 
 ## Examples
 

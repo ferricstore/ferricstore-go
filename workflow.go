@@ -450,6 +450,9 @@ func (w *Workflow) Worker(worker string, states []string, opts WorkerOptions) *W
 	}
 	opts.States = states
 	opts = snapshotWorkerOptions(opts)
+	if opts.WorkerPool != nil && opts.WorkerPool.Worker == "" {
+		opts.WorkerPool.Worker = resolveWorkerPoolMemberName("", worker)
+	}
 	return &WorkflowWorker{workflow: w, Worker: worker, Options: opts}
 }
 
@@ -504,11 +507,11 @@ type WorkflowWorker struct {
 // Flows. A Flow that another worker took over is no error either, but counted
 // as Lost.
 func (w *WorkflowWorker) RunOnce(ctx context.Context) (WorkflowWorkerResult, error) {
-	result, done := w.runOnce(ctx, nil, nil)
+	result, done := w.runOnce(ctx, nil, nil, nil)
 	return result, done.err
 }
 
-func (w *WorkflowWorker) runOnce(ctx context.Context, drain *workerDrain, login *workerLoginKeeper) (WorkflowWorkerResult, turn) {
+func (w *WorkflowWorker) runOnce(ctx context.Context, drain *workerDrain, login *workerLoginKeeper, pool *workerPoolKeeper) (WorkflowWorkerResult, turn) {
 	if w.workflow.configurationErr != nil {
 		return WorkflowWorkerResult{}, turn{err: w.workflow.configurationErr}
 	}
@@ -524,6 +527,9 @@ func (w *WorkflowWorker) runOnce(ctx context.Context, drain *workerDrain, login 
 			return WorkflowWorkerResult{}, turn{err: errors.New("no workflow handler for state " + stateName)}
 		}
 	}
+	if len(opts.PreferStates) > 0 || opts.PreferStatesFunc != nil {
+		return w.runOnceMultiState(ctx, drain, login, pool, opts)
+	}
 	result := WorkflowWorkerResult{}
 	for _, stateName := range opts.States {
 		if drain.draining() {
@@ -531,6 +537,13 @@ func (w *WorkflowWorker) runOnce(ctx context.Context, drain *workerDrain, login 
 		}
 		claim := opts.claim(w.workflow.Type, w.Worker)
 		claim.State = stateName
+		if pool != nil || opts.WorkerPool != nil {
+			preferPartitions, err := opts.resolveWorkerPreferPartitions(ctx, w.workflow.client, w.Worker, pool, 0)
+			if err != nil {
+				return result, turn{claimed: result.Claimed, err: err}
+			}
+			claim.PreferPartitions = preferPartitions
+		}
 		jobs, calls, err := claimWithinLimit(ctx, w.workflow.client, claim)
 		result.ClaimCalls += calls
 		result.Claimed += len(jobs)
@@ -551,6 +564,45 @@ func (w *WorkflowWorker) runOnce(ctx context.Context, drain *workerDrain, login 
 		}
 	}
 	return result, turn{claimed: result.Claimed}
+}
+
+func (w *WorkflowWorker) runOnceMultiState(
+	ctx context.Context,
+	drain *workerDrain,
+	login *workerLoginKeeper,
+	pool *workerPoolKeeper,
+	opts WorkerOptions,
+) (WorkflowWorkerResult, turn) {
+	if drain.draining() {
+		return WorkflowWorkerResult{}, turn{}
+	}
+	claim := opts.claim(w.workflow.Type, w.Worker)
+	if pool != nil || opts.WorkerPool != nil {
+		preferPartitions, err := opts.resolveWorkerPreferPartitions(ctx, w.workflow.client, w.Worker, pool, len(claim.PreferStates))
+		if err != nil {
+			return WorkflowWorkerResult{}, turn{err: err}
+		}
+		claim.PreferPartitions = preferPartitions
+	}
+	asked := ""
+	if len(opts.States) == 1 {
+		claim.State = opts.States[0]
+		asked = opts.States[0]
+	} else {
+		claim.States = opts.States
+	}
+	jobs, calls, err := claimWithinLimit(ctx, w.workflow.client, claim)
+	result := WorkflowWorkerResult{Claimed: len(jobs), ClaimCalls: calls}
+	if err != nil || len(jobs) == 0 {
+		return result, turn{claimed: result.Claimed, err: err}
+	}
+	login.observeClaimedFlows(jobs, opts.leaseMS())
+	batch, final := w.runBatch(ctx, drain, opts, asked, jobs)
+	result.Applied = batch.Applied
+	result.Released = batch.Released
+	result.Lost = batch.Lost
+	final.claimed = result.Claimed
+	return result, final
 }
 
 // runBatch runs the handlers of the Flows of one claim, and stores what they

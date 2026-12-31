@@ -329,12 +329,13 @@ ceiling. See [Security and temporary logins](security.md).
 
 ## Versions
 
-Go SDK 0.23.0 targets `ferricstore2` v0.2.17, which supports the complete
+Go SDK 0.23.0 targets `ferricstore2` v0.2.18, which supports the complete
 workflow surface:
 
 | Feature | Minimum `ferricstore2` |
 |---|---|
-| Temporary logins (`ACL ISSUE` / `RENEW` / `REVOKE` / `ISSUED`) and worker self-renewal | `v0.2.17` (recommended) |
+| [Preferred states and worker pools](queues.md#preferred-states-and-worker-pools), [S3 Flow archiving](archive.md) | `v0.2.18` (recommended) |
+| Temporary logins (`ACL ISSUE` / `RENEW` / `REVOKE` / `ISSUED`) and worker self-renewal | `v0.2.17` |
 | Flows, schedules, governance, FQL queries, HTTP/1.1, rewind reasons, forks, `MaxRunning` | `v0.2.15` |
 | `CompleteAndClaim` as one command, [push](push.md) | `v0.2.2` |
 | `Release`, `Drain` | `v0.2.11` |

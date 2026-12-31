@@ -129,6 +129,9 @@ func (q *Queue) Worker(worker string, handler QueueHandler, opts WorkerOptions) 
 		opts.State = q.State
 	}
 	opts = snapshotWorkerOptions(opts)
+	if opts.WorkerPool != nil && opts.WorkerPool.Worker == "" {
+		opts.WorkerPool.Worker = resolveWorkerPoolMemberName("", worker)
+	}
 	return &QueueWorker{client: q.client, Type: q.Type, Worker: worker, Handler: handler, Options: opts}
 }
 
@@ -234,10 +237,22 @@ type WorkerOptions struct {
 	// PreferPartitionsFunc is asked before each claim, for a worker whose
 	// preference changes. Use it or PreferPartitions.
 	PreferPartitionsFunc func() []string
-	// PreferWindowMS bounds the preference: a Flow that has been due this many
-	// milliseconds longer than a preferred one goes first after all. 0 means
-	// 60,000.
+	// PreferStates are the states to take Flows from first, the best first;
+	// the others follow once these have none due (ferricstore2 0.2.18 or
+	// newer). Up to 16 unique non-empty states, excluding "running" and "any".
+	PreferStates []string
+	// PreferStatesFunc is asked before each claim, for a worker whose
+	// preferred states change. Use it or PreferStates.
+	PreferStatesFunc func() []string
+	// PreferWindowMS bounds PreferPartitions and PreferStates: a Flow that has
+	// been due this many milliseconds longer than a preferred one goes first
+	// after all. 0 means 60,000.
 	PreferWindowMS int64
+	// WorkerPool opts this worker into server-assigned partition preference
+	// via FLOW.WORKER_HEARTBEAT (ferricstore2 0.2.18 or newer). Leave nil to
+	// keep heartbeat commands off. Cannot be combined with PreferPartitions or
+	// PreferPartitionsFunc.
+	WorkerPool *WorkerPoolOptions
 	// OnLoginExpiring is called once when a self-renewing temporary login
 	// reaches its MAX ceiling or is revoked or expired and the worker begins
 	// draining its held Flows. Leave nil if you do not need a notification; the
@@ -256,7 +271,9 @@ func snapshotWorkerOptions(opts WorkerOptions) WorkerOptions {
 	opts.States = append([]string(nil), opts.States...)
 	opts.PartitionKeys = append([]string(nil), opts.PartitionKeys...)
 	opts.PreferPartitions = append([]string(nil), opts.PreferPartitions...)
+	opts.PreferStates = append([]string(nil), opts.PreferStates...)
 	opts.ClaimValues = append([]string(nil), opts.ClaimValues...)
+	opts.WorkerPool = snapshotWorkerPoolOptions(opts.WorkerPool)
 	if opts.LeaseRenewal != nil {
 		value := *opts.LeaseRenewal
 		opts.LeaseRenewal = &value
@@ -323,11 +340,11 @@ type QueueWorker struct {
 // had their turn. A Flow that another worker took over is no error, but counted
 // as Lost.
 func (w *QueueWorker) RunOnce(ctx context.Context) (QueueWorkerResult, error) {
-	result, done := w.runOnce(ctx, nil, nil)
+	result, done := w.runOnce(ctx, nil, nil, nil)
 	return result, done.err
 }
 
-func (w *QueueWorker) runOnce(ctx context.Context, drain *workerDrain, login *workerLoginKeeper) (QueueWorkerResult, turn) {
+func (w *QueueWorker) runOnce(ctx context.Context, drain *workerDrain, login *workerLoginKeeper, pool *workerPoolKeeper) (QueueWorkerResult, turn) {
 	if w.Handler == nil {
 		return QueueWorkerResult{}, turn{err: errors.New("queue worker handler is nil")}
 	}
@@ -337,6 +354,13 @@ func (w *QueueWorker) runOnce(ctx context.Context, drain *workerDrain, login *wo
 	}
 	claim := opts.claim(w.Type, w.Worker)
 	claim.State, claim.States = opts.State, opts.States
+	if pool != nil || opts.WorkerPool != nil {
+		preferPartitions, err := opts.resolveWorkerPreferPartitions(ctx, w.client, w.Worker, pool, len(claim.PreferStates))
+		if err != nil {
+			return QueueWorkerResult{}, turn{err: err}
+		}
+		claim.PreferPartitions = preferPartitions
+	}
 	jobs, calls, err := claimWithinLimit(ctx, w.client, claim)
 	result := QueueWorkerResult{Claimed: len(jobs), ClaimCalls: calls}
 	if err != nil || len(jobs) == 0 {
@@ -443,8 +467,22 @@ func (opts WorkerOptions) claim(flowType, worker string) ClaimDueOptions {
 		Payload:          payload,
 		Values:           opts.ClaimValues,
 		PreferPartitions: opts.claimPreference(),
+		PreferStates:     opts.claimPreferStates(),
 		PreferWindowMS:   opts.PreferWindowMS,
 	}
+}
+
+func (opts WorkerOptions) resolveWorkerPreferPartitions(
+	ctx context.Context,
+	client *Client,
+	worker string,
+	pool *workerPoolKeeper,
+	preferStatesCount int,
+) ([]string, error) {
+	if pool != nil {
+		return pool.preferredPartitions(preferStatesCount), nil
+	}
+	return heartbeatOnceForRunOnce(ctx, client, worker, *opts.WorkerPool, preferStatesCount)
 }
 
 func validateWorkerOptions(opts WorkerOptions) error {

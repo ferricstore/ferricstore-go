@@ -459,10 +459,14 @@ func (c *Client) claimDue(ctx context.Context, opt ClaimDueOptions) (any, error)
 	appendValueReturn(&args, opt.Values)
 	appendBoolPtr(&args, "RECLAIM_EXPIRED", opt.ReclaimExpired)
 	appendInt64Ptr(&args, "RECLAIM_RATIO", opt.ReclaimRatio)
-	appendClaimPreference(&args, opt.PreferPartitions, opt.PreferWindowMS)
+	appendClaimPreference(&args, opt.PreferPartitions, opt.PreferStates, opt.PreferWindowMS)
 	appendOpt(&args, "FORK_GROUP", opt.ForkGroup)
 	appendOpt(&args, "FORK_ARM", opt.ForkArm)
-	return c.typedReply(ctx, args...)
+	value, err := c.typedReply(ctx, args...)
+	if err != nil && len(opt.PreferStates) > 0 {
+		return nil, wrapClaimStatePreferenceError(err)
+	}
+	return value, err
 }
 
 // Reclaim takes over only Flows whose lease ran out, never fresh work.
@@ -548,6 +552,6 @@ func (c *Client) reclaim(ctx context.Context, opt ReclaimOptions) (any, error) {
 	}
 	appendPayloadRead(&args, opt.Payload, opt.PayloadMaxBytes)
 	appendValueReturn(&args, opt.Values)
-	appendClaimPreference(&args, opt.PreferPartitions, opt.PreferWindowMS)
+	appendClaimPreference(&args, opt.PreferPartitions, nil, opt.PreferWindowMS)
 	return c.typedReply(ctx, args...)
 }

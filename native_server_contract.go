@@ -1,6 +1,7 @@
 package ferricstore
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -48,6 +49,9 @@ type nativeHelloContract struct {
 	compactPubSubPublish bool
 	compactStreamXAdd    bool
 	claimPreference      bool
+	claimStatePreference bool
+	workerHeartbeat      bool
+	flowArchive          bool
 	events               map[string]struct{}
 	authRequired         bool
 	serverNowMs          int64
@@ -108,6 +112,9 @@ func (e *NativeExecutor) applyHelloContractLocked(contract nativeHelloContract) 
 	e.compactPubSubPublish = contract.compactPubSubPublish
 	e.compactStreamXAdd = contract.compactStreamXAdd
 	e.claimPreference = contract.claimPreference
+	e.claimStatePreference = contract.claimStatePreference
+	e.workerHeartbeat = contract.workerHeartbeat
+	e.flowArchive = contract.flowArchive
 	if contract.hasServerNowMs && contract.serverNowMs > 0 {
 		e.serverClock = serverClockObservation{
 			serverNowMs: contract.serverNowMs,
@@ -183,6 +190,9 @@ func parseNativeHelloContract(value any, configuredMaxResponseBytes int) (native
 		}
 	}
 	contract.claimPreference, _ = capabilities["claim_preference"].(bool)
+	contract.claimStatePreference, _ = capabilities["claim_state_preference"].(bool)
+	contract.workerHeartbeat, _ = capabilities["worker_heartbeat"].(bool)
+	contract.flowArchive, _ = capabilities["flow_archive"].(bool)
 	limits, err := requiredNativeCapabilityMap(capabilities, "limits")
 	if err != nil {
 		return nativeHelloContract{}, err
@@ -395,6 +405,65 @@ func optionalNativeCapabilityInteger(mapping map[string]any, key string, positiv
 	}
 	number, err := topologyInteger(mapping[key], key)
 	return number, err == nil && ((!positive && number >= 0) || (positive && number > 0))
+}
+
+type nativeServerCapability uint8
+
+const (
+	nativeCapNone                 nativeServerCapability = 0
+	nativeCapClaimStatePreference nativeServerCapability = 1 << iota
+	nativeCapWorkerHeartbeat
+	nativeCapFlowArchive
+)
+
+type nativeCapabilityChecker interface {
+	checkServerCapability(ctx context.Context, cap nativeServerCapability) error
+}
+
+func (c *Client) checkServerCapability(ctx context.Context, cap nativeServerCapability) error {
+	if checker, ok := c.exec.(nativeCapabilityChecker); ok {
+		return checker.checkServerCapability(ctx, cap)
+	}
+	return nil
+}
+
+func (e *NativeExecutor) checkServerCapability(ctx context.Context, cap nativeServerCapability) error {
+	if cap == nativeCapNone {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := e.sessionGate.readLock(ctx); err != nil {
+		return markCommandNotSent(err)
+	}
+	defer e.sessionGate.readUnlock()
+	if err := e.beginRequest(); err != nil {
+		return markCommandNotSent(err)
+	}
+	defer e.endRequest()
+	if err := e.ensureConnectedLocked(ctx); err != nil {
+		return markCommandNotSent(err)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.conn == nil {
+		return nil
+	}
+	return e.checkCapabilitiesLocked(cap)
+}
+
+func (e *NativeExecutor) checkCapabilitiesLocked(caps nativeServerCapability) error {
+	if caps&nativeCapClaimStatePreference != 0 && !e.claimStatePreference {
+		return ErrClaimStatePreferenceUnsupported
+	}
+	if caps&nativeCapWorkerHeartbeat != 0 && !e.workerHeartbeat {
+		return ErrWorkerHeartbeatUnsupported
+	}
+	if caps&nativeCapFlowArchive != 0 && !e.flowArchive {
+		return ErrFlowArchiveUnsupported
+	}
+	return nil
 }
 
 func boundedNativePositiveInt(value int64) int {
