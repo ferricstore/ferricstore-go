@@ -329,7 +329,7 @@ ceiling. See [Security and temporary logins](security.md).
 
 ## Versions
 
-Go SDK 0.22.0 targets `ferricstore2` v0.2.17, which supports the complete
+Go SDK 0.23.0 targets `ferricstore2` v0.2.17, which supports the complete
 workflow surface:
 
 | Feature | Minimum `ferricstore2` |

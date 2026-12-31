@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+## 0.23.0 - 2026-12-31
+
+- Add temporary logins API for `ferricstore2` (`v0.2.17` or newer):
+  `Client.IssueTemporaryLogin`, `Client.RenewTemporaryLogin`,
+  `Client.ListTemporaryLogins`, and `Client.RevokeTemporaryLogins`, along with
+  `TemporaryLogin` (automatically redacting `Password` across `fmt`, `log/slog`,
+  and JSON marshaling, plus `CanSelfRenew`), `TemporaryLoginRenewal`,
+  `IssuedTemporaryLogin`, `IssueTemporaryLoginOptions`,
+  `ListTemporaryLoginsOptions`, `RevokeTemporaryLoginsOptions`, and
+  `LoginExpiringEvent`. See [Security and temporary logins](docs/security.md).
+- Add automatic zero-config temporary login self-renewal for `QueueWorker`
+  (`Start` and `RunForever`), `WorkflowWorker` (`Start` and `RunForever`), and
+  `FlowPushSubscription` (`OpenPushSubscription`): clients authenticated as a
+  non-`default` user probe for a self-renewable login (`MaxSeconds` ceiling),
+  renew it in the background using clock-skew-safe monotonic scheduling
+  calibrated from server timestamps, and gracefully drain held Flows at
+  `MaxExpiresAtMs` or upon revocation/expiration while invoking
+  `WorkerOptions.OnLoginExpiring` or `PushSubscriptionOptions.OnLoginExpiring`.
+- Migrate CI workflows, integration test suites (`scripts/integration.sh`,
+  `scripts/integration-security.sh`, `scripts/integration-cluster.sh`,
+  `scripts/integration-http-tls.sh`, and `scripts/ensure-ferricstore2.sh`), and
+  documentation to target Rust `ferricstore2` (`v0.2.17`) directly, retiring
+  legacy Docker-based FerricStore test runners, `docker-compose.yml`, and
+  `docs/stores.md`.
+
 ## 0.22.0 - 2026-12-27
 
 - Add `ferricstore-check`, a command that finds mistakes in workflow code before it runs:
