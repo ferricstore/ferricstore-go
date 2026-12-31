@@ -123,7 +123,8 @@ func TestIntegrationPushSwitchRapidNoLeaseLeak(t *testing.T) {
 	runID := integrationSuffix("push-rapid")
 	flowType := "go-push-rapid-" + runID
 	partitions := []string{"p-0", "p-1", "p-2", "p-3"}
-	seedPartitionedFlows(t, ctx, workClient, flowType, partitions, 2000)
+	const totalFlows = 5000
+	seedPartitionedFlows(t, ctx, workClient, flowType, partitions, totalFlows)
 
 	const initialCredits = 1
 	sub, err := subClient.OpenPushSubscription(ctx, PushSubscriptionOptions{
@@ -169,7 +170,7 @@ func TestIntegrationPushSwitchRapidNoLeaseLeak(t *testing.T) {
 
 	completed := 0
 	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	for time.Now().Before(deadline) && completed < totalFlows {
 		nextCtx, nextCancel := context.WithTimeout(ctx, 2*time.Second)
 		batch, err := sub.Next(nextCtx)
 		nextCancel()
@@ -190,7 +191,7 @@ func TestIntegrationPushSwitchRapidNoLeaseLeak(t *testing.T) {
 			}
 			completed++
 		}
-		if time.Now().Before(deadline) {
+		if time.Now().Before(deadline) && completed < totalFlows {
 			if err := sub.GrantCredits(ctx, len(batch)); err != nil {
 				t.Fatalf("GrantCredits: %v", err)
 			}
@@ -242,7 +243,8 @@ func TestIntegrationPushSwitchSteadyNoStallOrLeak(t *testing.T) {
 	runID := integrationSuffix("push-steady")
 	flowType := "go-push-steady-" + runID
 	partitions := []string{"p-0", "p-1", "p-2", "p-3"}
-	seedPartitionedFlows(t, ctx, workClient, flowType, partitions, 2500)
+	const totalFlows = 5000
+	seedPartitionedFlows(t, ctx, workClient, flowType, partitions, totalFlows)
 
 	const initialCredits = 1
 	sub, err := subClient.OpenPushSubscription(ctx, PushSubscriptionOptions{
@@ -286,7 +288,7 @@ func TestIntegrationPushSwitchSteadyNoStallOrLeak(t *testing.T) {
 	var maxGap time.Duration
 	last := time.Now()
 	deadline := time.Now().Add(4 * time.Second)
-	for time.Now().Before(deadline) {
+	for time.Now().Before(deadline) && completed < totalFlows {
 		nextCtx, nextCancel := context.WithTimeout(ctx, 2*time.Second)
 		batch, err := sub.Next(nextCtx)
 		nextCancel()
@@ -315,7 +317,7 @@ func TestIntegrationPushSwitchSteadyNoStallOrLeak(t *testing.T) {
 			}
 			completed++
 		}
-		if time.Now().Before(deadline) {
+		if time.Now().Before(deadline) && completed < totalFlows {
 			if err := sub.GrantCredits(ctx, len(batch)); err != nil {
 				t.Fatalf("GrantCredits: %v", err)
 			}
@@ -374,7 +376,8 @@ func TestIntegrationPushWorkerPoolNoLeaseLeakAndThreeWorkersShare(t *testing.T) 
 		flowType := "go-push-pool-" + runID
 		poolName := "go-push-pool-name-" + runID
 		partitions := []string{"p-0", "p-1", "p-2", "p-3"}
-		seedPartitionedFlows(t, ctx, workClient, flowType, partitions, 1500)
+		const totalFlows = 5000
+		seedPartitionedFlows(t, ctx, workClient, flowType, partitions, totalFlows)
 
 		const initialCredits = 4
 		sub, err := subClient.OpenPushSubscription(ctx, PushSubscriptionOptions{
@@ -435,7 +438,7 @@ func TestIntegrationPushWorkerPoolNoLeaseLeakAndThreeWorkersShare(t *testing.T) 
 		initialSubID := sub.ID()
 		var sawSubRotation bool
 		deadline := time.Now().Add(3500 * time.Millisecond)
-		for time.Now().Before(deadline) {
+		for time.Now().Before(deadline) && completed < totalFlows {
 			if sub.ID() != initialSubID {
 				sawSubRotation = true
 			}
@@ -459,7 +462,9 @@ func TestIntegrationPushWorkerPoolNoLeaseLeakAndThreeWorkersShare(t *testing.T) 
 				}
 				completed++
 			}
-			if time.Now().Before(deadline) {
+			// Keep work active across multiple 333ms pool heartbeats even on fast CI runners.
+			time.Sleep(2 * time.Millisecond)
+			if time.Now().Before(deadline) && completed < totalFlows {
 				if err := sub.GrantCredits(ctx, len(batch)); err != nil {
 					t.Fatalf("GrantCredits: %v", err)
 				}

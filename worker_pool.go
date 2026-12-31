@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -274,8 +276,10 @@ func (k *workerPoolKeeper) run() {
 		if err != nil {
 			// Failed periodic heartbeats must never stop claiming; keep the
 			// last assigned partitions and retry on the next interval.
+			// Log only a fixed reason label so raw transport/client errors
+			// cannot leak request credentials into logs.
 			workerLogger(k.logger).Warn("ferricstore: periodic worker pool heartbeat failed; keeping current partitions",
-				"pool", k.pool, "worker", k.worker, "error", err)
+				"pool", k.pool, "worker", k.worker, "reason", workerHeartbeatErrorReason(err))
 			continue
 		}
 		if updated, cb, notify := k.applyHeartbeat(res); notify {
@@ -346,4 +350,34 @@ func heartbeatOnceForRunOnce(
 		return nil, err
 	}
 	return capAssignedPartitions(res.AssignedPartitions, preferStatesCount), nil
+}
+
+// workerHeartbeatErrorReason maps a heartbeat error to a fixed label so raw
+// transport or client errors (which CodeQL traces from client credentials)
+// are never written directly to logs.
+func workerHeartbeatErrorReason(err error) string {
+	if err == nil {
+		return "none"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "deadline_exceeded"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "context_canceled"
+	}
+	if isAuthOrRevokedLoginError(err) {
+		return "auth_or_permission"
+	}
+	if _, ok := nativeErrorValue(err); ok {
+		lower := strings.ToLower(err.Error())
+		if strings.Contains(lower, "busy") || strings.Contains(lower, "reroute") {
+			return "reroute_or_busy"
+		}
+		return "server_error"
+	}
+	var httpErr *HTTPError
+	if errors.As(err, &httpErr) && httpErr != nil {
+		return "http_error"
+	}
+	return "transport_error"
 }
