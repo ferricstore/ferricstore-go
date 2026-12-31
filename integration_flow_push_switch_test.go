@@ -7,6 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -757,6 +760,7 @@ func TestIntegrationPushSwitchTimeoutCleansUpSlot(t *testing.T) {
 			_ = syscall.Kill(pid, syscall.SIGCONT)
 		}
 	}()
+	waitForProcessStopped(pid)
 
 	shortCtx, shortCancel := context.WithTimeout(ctx, 400*time.Millisecond)
 	timeoutErr := sub.UpdatePreferences(shortCtx, []string{"p-2"}, nil)
@@ -844,4 +848,23 @@ func TestIntegrationPushSwitchTimeoutCleansUpSlot(t *testing.T) {
 		t.Fatal("expected 65th push subscription on the same connection to be refused")
 	}
 	t.Logf("timeout cleanup verified: beforeID=%d finalID=%d auxOpened=%d", beforeID, prevID, len(aux))
+}
+
+func waitForProcessStopped(pid int) {
+	if runtime.GOOS == "linux" {
+		deadline := time.Now().Add(time.Second)
+		statPath := fmt.Sprintf("/proc/%d/stat", pid)
+		for time.Now().Before(deadline) {
+			raw, err := os.ReadFile(statPath)
+			if err != nil {
+				break
+			}
+			line := string(raw)
+			if idx := strings.LastIndexByte(line, ')'); idx >= 0 && idx+2 < len(line) && line[idx+2] == 'T' {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	time.Sleep(50 * time.Millisecond)
 }
