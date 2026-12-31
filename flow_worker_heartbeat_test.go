@@ -331,6 +331,7 @@ func TestWorkerPoolSettlingFailureSlicingAndCleanDrainOrder(t *testing.T) {
 
 func TestPushSubscriptionRotatesSubscribeFirstThenUnsubscribeWithoutDropping(t *testing.T) {
 	var oldSubID, newSubID uint64
+	var newInitialCredits uint32
 	var order []string
 	var orderMu sync.Mutex
 	record := func(step string) {
@@ -353,14 +354,34 @@ func TestPushSubscriptionRotatesSubscribeFirstThenUnsubscribeWithoutDropping(t *
 					}
 					subID := uint64(frame.body[1])<<56 | uint64(frame.body[2])<<48 | uint64(frame.body[3])<<40 | uint64(frame.body[4])<<32 |
 						uint64(frame.body[5])<<24 | uint64(frame.body[6])<<16 | uint64(frame.body[7])<<8 | uint64(frame.body[8])
+					credits := uint32(frame.body[9])<<24 | uint32(frame.body[10])<<16 | uint32(frame.body[11])<<8 | uint32(frame.body[12])
 					if oldSubID == 0 {
 						oldSubID = subID
 						record("subscribe:old")
+						if err := writeOK(writer, frame); err != nil {
+							return err
+						}
 					} else {
 						newSubID = subID
+						newInitialCredits = credits
 						record("subscribe:new")
+						if err := writeOK(writer, frame); err != nil {
+							return err
+						}
+						// Old subscription still holds 2 remaining credits; deliver both so it drains
+						// and triggers delayed UNSUBSCRIBE(old).
+						if err := writeServerPushFrame(writer, pushJobsBody(oldSubID, [3]string{"old-drain-1", "p1", "l1"}, [3]string{"old-drain-2", "p1", "l2"})); err != nil {
+							return err
+						}
 					}
-					if err := writeOK(writer, frame); err != nil {
+				case nativeOpFlowPushCredit:
+					subID := uint64(frame.body[1])<<56 | uint64(frame.body[2])<<48 | uint64(frame.body[3])<<40 | uint64(frame.body[4])<<32 |
+						uint64(frame.body[5])<<24 | uint64(frame.body[6])<<16 | uint64(frame.body[7])<<8 | uint64(frame.body[8])
+					if subID != newSubID {
+						return fmt.Errorf("credit sent to sub %d, want active newSubID %d", subID, newSubID)
+					}
+					record("credit:new")
+					if err := writeServerPushFrame(writer, pushJobsBody(newSubID, [3]string{"new-sub-job", "p2", "lease-new"})); err != nil {
 						return err
 					}
 				case nativeOpFlowPushUnsubscribe:
@@ -368,19 +389,8 @@ func TestPushSubscriptionRotatesSubscribeFirstThenUnsubscribeWithoutDropping(t *
 						uint64(frame.body[5])<<24 | uint64(frame.body[6])<<16 | uint64(frame.body[7])<<8 | uint64(frame.body[8])
 					if subID == oldSubID {
 						record("unsubscribe:old")
-						// Simulate a batch already in flight from oldSubID right before UNSUBSCRIBE reply!
-						pushFrame := pushJobsBody(oldSubID, [3]string{"old-inflight-job", "p1", "lease-old"})
-						if err := writeServerPushFrame(writer, pushFrame); err != nil {
-							return err
-						}
-						// And a batch from newSubID.
-						pushNew := pushJobsBody(newSubID, [3]string{"new-sub-job", "p2", "lease-new"})
-						if err := writeServerPushFrame(writer, pushNew); err != nil {
-							return err
-						}
 					} else {
 						record("unsubscribe:new")
-						return writeOK(writer, frame)
 					}
 					if err := writeOK(writer, frame); err != nil {
 						return err
@@ -398,8 +408,8 @@ func TestPushSubscriptionRotatesSubscribeFirstThenUnsubscribeWithoutDropping(t *
 			Type: "page", Worker: "artist-1", PartitionKey: "ANY", IncludeAttributes: Bool(false),
 			PreferPartitions: []string{"p1"}, PreferStates: []string{"draw"},
 		},
-		InitialCredits: 10,
-		MaxBatch:       5,
+		InitialCredits: 2,
+		MaxBatch:       2,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -409,10 +419,14 @@ func TestPushSubscriptionRotatesSubscribeFirstThenUnsubscribeWithoutDropping(t *
 		t.Fatal(err)
 	}
 
-	// Both the in-flight job from oldSubID AND the job from newSubID MUST arrive!
+	// Both draining jobs from oldSubID MUST arrive before oldSubID unsubscribes.
 	b1, err := sub.Next(ctx)
-	if err != nil || len(b1) != 1 || b1[0].ID != "old-inflight-job" {
-		t.Fatalf("first batch = (%+v, %v), want old-inflight-job", b1, err)
+	if err != nil || len(b1) != 2 || b1[0].ID != "old-drain-1" || b1[1].ID != "old-drain-2" {
+		t.Fatalf("first batch = (%+v, %v), want old-drain-1 and old-drain-2", b1, err)
+	}
+	// Subsequent GrantCredits MUST go to newSubID and deliver new-sub-job.
+	if err := sub.GrantCredits(ctx, 1); err != nil {
+		t.Fatal(err)
 	}
 	b2, err := sub.Next(ctx)
 	if err != nil || len(b2) != 1 || b2[0].ID != "new-sub-job" {
@@ -421,16 +435,37 @@ func TestPushSubscriptionRotatesSubscribeFirstThenUnsubscribeWithoutDropping(t *
 	if err := sub.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
-	_ = client.Close()
+	_ = client.exec.(*NativeExecutor).Close()
 	server.wait(t)
 
+	if newInitialCredits != 0 {
+		t.Fatalf("replacement subscribe initial_credits = %d, want 0", newInitialCredits)
+	}
 	orderMu.Lock()
 	gotOrder := append([]string(nil), order...)
 	orderMu.Unlock()
-	wantOrder := []string{"subscribe:old", "subscribe:new", "unsubscribe:old", "unsubscribe:new"}
-	if !reflect.DeepEqual(gotOrder, wantOrder) {
-		t.Fatalf("push rotation order = %v, want %v", gotOrder, wantOrder)
+	if len(gotOrder) != 5 || gotOrder[0] != "subscribe:old" || gotOrder[1] != "subscribe:new" || gotOrder[len(gotOrder)-1] != "unsubscribe:new" {
+		t.Fatalf("push rotation order = %v", gotOrder)
 	}
+	if !slicesContainsAll(gotOrder, "unsubscribe:old", "credit:new") {
+		t.Fatalf("push rotation order missing expected steps: %v", gotOrder)
+	}
+}
+
+func slicesContainsAll(list []string, wants ...string) bool {
+	for _, want := range wants {
+		found := false
+		for _, item := range list {
+			if item == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }
 
 func writeServerPushFrame(writer *bufio.Writer, body []byte) error {

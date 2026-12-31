@@ -4,12 +4,15 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -92,10 +95,31 @@ func resolveWorkerPoolMemberName(explicit, fallbackPrefix string) string {
 		suffix = fmt.Sprintf("%d-%d", time.Now().UnixNano(), workerPoolInstanceSeq.Add(1))
 	}
 	maxPrefix := maxWorkerPoolNameBytes - 1 - len(suffix)
-	if len(prefix) > maxPrefix {
-		prefix = prefix[:maxPrefix]
+	prefix = truncateUTF8Bytes(prefix, maxPrefix)
+	if prefix == "" {
+		return truncateUTF8Bytes(suffix, maxWorkerPoolNameBytes)
 	}
 	return prefix + "-" + suffix
+}
+
+// truncateUTF8Bytes truncates s to at most maxBytes bytes without splitting a
+// multi-byte UTF-8 sequence.
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := 0
+	for cut < len(s) {
+		_, size := utf8.DecodeRuneInString(s[cut:])
+		if cut+size > maxBytes {
+			break
+		}
+		cut += size
+	}
+	return s[:cut]
 }
 
 // capAssignedPartitions slices assigned partitions to fit the server's
@@ -192,6 +216,15 @@ func (k *workerPoolKeeper) setOnChange(fn func([]string)) {
 	k.mu.Unlock()
 }
 
+func (k *workerPoolKeeper) assignedSnapshot() []string {
+	if k == nil {
+		return nil
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return append([]string(nil), k.assigned...)
+}
+
 func (k *workerPoolKeeper) preferredPartitions(preferStatesCount int) []string {
 	if k == nil {
 		return nil
@@ -243,8 +276,10 @@ func (k *workerPoolKeeper) run() {
 		if err != nil {
 			// Failed periodic heartbeats must never stop claiming; keep the
 			// last assigned partitions and retry on the next interval.
+			// Log only a fixed reason label so raw transport/client errors
+			// cannot leak request credentials into logs.
 			workerLogger(k.logger).Warn("ferricstore: periodic worker pool heartbeat failed; keeping current partitions",
-				"pool", k.pool, "worker", k.worker)
+				"pool", k.pool, "worker", k.worker, "reason", workerHeartbeatErrorReason(err))
 			continue
 		}
 		if updated, cb, notify := k.applyHeartbeat(res); notify {
@@ -315,4 +350,34 @@ func heartbeatOnceForRunOnce(
 		return nil, err
 	}
 	return capAssignedPartitions(res.AssignedPartitions, preferStatesCount), nil
+}
+
+// workerHeartbeatErrorReason maps a heartbeat error to a fixed label so raw
+// transport or client errors (which CodeQL traces from client credentials)
+// are never written directly to logs.
+func workerHeartbeatErrorReason(err error) string {
+	if err == nil {
+		return "none"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "deadline_exceeded"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "context_canceled"
+	}
+	if isAuthOrRevokedLoginError(err) {
+		return "auth_or_permission"
+	}
+	if _, ok := nativeErrorValue(err); ok {
+		lower := strings.ToLower(err.Error())
+		if strings.Contains(lower, "busy") || strings.Contains(lower, "reroute") {
+			return "reroute_or_busy"
+		}
+		return "server_error"
+	}
+	var httpErr *HTTPError
+	if errors.As(err, &httpErr) && httpErr != nil {
+		return "http_error"
+	}
+	return "transport_error"
 }
