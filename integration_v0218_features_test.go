@@ -95,20 +95,20 @@ func TestIntegrationPreferStatesClaimCompletePushAndWorkflow(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	comboJobs := must[[]ClaimedItem](t)(client.ClaimJobs(ctx, ClaimDueOptions{
+	comboClaim := ClaimDueOptions{
 		Type:             comboType,
 		Worker:           "artist-1",
 		PartitionKeys:    []string{pA, pB},
 		PreferPartitions: []string{pA},
 		PreferStates:     []string{"draw"},
 		IncludeState:     true,
-		Limit:            3,
-	}))
-	requireLen(t, comboJobs, 3)
-	gotCombo := []string{
-		comboJobs[0].PartitionKey + ":" + comboJobs[0].RunState,
-		comboJobs[1].PartitionKey + ":" + comboJobs[1].RunState,
-		comboJobs[2].PartitionKey + ":" + comboJobs[2].RunState,
+		Limit:            1,
+	}
+	gotCombo := make([]string, 0, 3)
+	for range 3 {
+		batch := must[[]ClaimedItem](t)(client.ClaimJobs(ctx, comboClaim))
+		requireLen(t, batch, 1)
+		gotCombo = append(gotCombo, batch[0].PartitionKey+":"+batch[0].RunState)
 	}
 	wantCombo := []string{pA + ":draw", pA + ":letter", pB + ":draw"}
 	if !reflect.DeepEqual(gotCombo, wantCombo) {

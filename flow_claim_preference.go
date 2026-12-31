@@ -72,7 +72,7 @@ func validateClaimPreferenceWithStates(
 				return fmt.Errorf("flow prefer_states state %q is not in claimed states", state)
 			}
 		}
-	} else if len(filterStates) > 0 && !(len(filterStates) == 1 && strings.EqualFold(filterStates[0], "ANY")) {
+	} else if len(filterStates) > 0 && (len(filterStates) != 1 || !strings.EqualFold(filterStates[0], "ANY")) {
 		for _, state := range states {
 			if !slices.Contains(filterStates, state) {
 				return fmt.Errorf("flow prefer_states state %q is not in claimed states", state)

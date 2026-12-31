@@ -3,6 +3,7 @@ package ferricstore
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -33,16 +34,20 @@ func buildFlowWorkerHeartbeatNative(args []any) (nativeCommand, bool, error) {
 				return nativeCommand{}, true, errors.New("FLOW.WORKER_HEARTBEAT PARTITIONS requires a count")
 			}
 			count, err := responseInt64(args[index+1], nil)
-			if err != nil || count < 1 || count > int64(len(args)-index-2) {
+			if err != nil || count < 1 || count > math.MaxInt32 {
 				return nativeCommand{}, true, errors.New("FLOW.WORKER_HEARTBEAT PARTITIONS has invalid count")
 			}
-			partitions := make([]string, int(count))
+			n := int(count)
+			if n > len(args)-index-2 {
+				return nativeCommand{}, true, errors.New("FLOW.WORKER_HEARTBEAT PARTITIONS has invalid count")
+			}
+			partitions := make([]string, n)
 			for item := range partitions {
 				partitions[item] = asString(args[index+2+item])
 			}
 			payload["partition_keys"] = partitions
 			hasPartitions = true
-			index += int(count) + 2
+			index += n + 2
 		default:
 			return nativeCommand{}, true, fmt.Errorf("FLOW.WORKER_HEARTBEAT unknown option %s", token)
 		}

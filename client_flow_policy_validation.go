@@ -110,7 +110,7 @@ func validatePolicyArchive(archive string, clearArchive bool) error {
 	}
 	for index := 0; index < len(archive); index++ {
 		b := archive[index]
-		if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-') {
+		if (b < 'a' || b > 'z') && (b < '0' || b > '9') && b != '-' {
 			return fmt.Errorf("flow policy Archive %q may contain only lowercase ASCII letters, digits, and hyphens", archive)
 		}
 	}

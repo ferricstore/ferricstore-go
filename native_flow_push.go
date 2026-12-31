@@ -19,10 +19,6 @@ type nativePushRegistry struct {
 	nextID atomic.Uint64
 }
 
-func (r *nativePushRegistry) add(sub *FlowPushSubscription) {
-	r.addID(sub.id, sub)
-}
-
 func (r *nativePushRegistry) addID(id uint64, sub *FlowPushSubscription) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

@@ -3,6 +3,7 @@ package ferricstore
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -80,10 +81,14 @@ func appendFlowQueryOptions(payload map[string]any, args []any, shape nativeFlow
 			if token == "PARTITIONS" {
 				minCount = 1
 			}
-			if err != nil || count < minCount || count > int64(len(args)-index-2) {
+			if err != nil || count < minCount || count > math.MaxInt32 {
 				return false, fmt.Errorf("FLOW read %s has invalid count", token)
 			}
-			items := make([]string, int(count))
+			n := int(count)
+			if n > len(args)-index-2 {
+				return false, fmt.Errorf("FLOW read %s has invalid count", token)
+			}
+			items := make([]string, n)
 			for item := range items {
 				items[item] = asString(args[index+2+item])
 			}
@@ -95,7 +100,7 @@ func appendFlowQueryOptions(payload map[string]any, args []any, shape nativeFlow
 			case "PREFER_STATES":
 				payload["prefer_states"] = items
 			}
-			index += int(count) + 2
+			index += n + 2
 			continue
 		case "STATE":
 			if shape.repeatedStates {
