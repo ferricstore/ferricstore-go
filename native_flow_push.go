@@ -6,7 +6,10 @@ import (
 	"net"
 	"sync"
 	"sync/atomic"
+	"time"
 )
+
+const pushCleanupUnsubscribeTimeout = 2 * time.Second
 
 // nativePushRegistry holds the executor's open push subscriptions. A
 // subscription belongs to the connection that carried its SUBSCRIBE and ends
@@ -170,14 +173,11 @@ func (e *NativeExecutor) openPushSubscription(
 	}
 	e.push.remove(id)
 	sub.end(err)
-	var notSent *commandNotSentError
-	var refused NativeError
-	if !errors.As(err, &notSent) && !errors.As(err, &refused) {
-		// The outcome is unknown, so drop any subscription the server holds.
-		unsubscribeCtx, cancel := nativeContextWithBudget(context.Background(), e.opts.Timeout, nativeRequestBudget{})
-		if cancel != nil {
-			defer cancel()
-		}
+	if e.shouldCleanupFailedSubscribe(err, conn) {
+		// The outcome is unknown, so drop any subscription the server holds
+		// using a fresh short-timeout background context.
+		unsubscribeCtx, cancel := e.pushCleanupUnsubscribeContext()
+		defer cancel()
 		_ = e.writeNoReply(unsubscribeCtx, nativeOpFlowPushUnsubscribe, sub.laneID, nativeFlowPushUnsubscribeBody(id), conn)
 	}
 	return nil, err
@@ -252,16 +252,29 @@ func (e *NativeExecutor) subscribeReplacementOnPushConnection(
 	}
 	e.push.remove(newID)
 	sub.removeSubState(newID)
-	var notSent *commandNotSentError
-	var refused NativeError
-	if !errors.As(err, &notSent) && !errors.As(err, &refused) {
-		unsubscribeCtx, cancel := nativeContextWithBudget(context.Background(), e.opts.Timeout, nativeRequestBudget{})
-		if cancel != nil {
-			defer cancel()
-		}
+	if e.shouldCleanupFailedSubscribe(err, sub.conn) {
+		unsubscribeCtx, cancel := e.pushCleanupUnsubscribeContext()
+		defer cancel()
 		_ = e.writeNoReply(unsubscribeCtx, nativeOpFlowPushUnsubscribe, sub.laneID, nativeFlowPushUnsubscribeBody(newID), sub.conn)
 	}
 	return nil, err
+}
+
+func (e *NativeExecutor) shouldCleanupFailedSubscribe(err error, conn net.Conn) bool {
+	var notSent *commandNotSentError
+	var refused NativeError
+	return !errors.As(err, &notSent) &&
+		!errors.As(err, &refused) &&
+		!isNativeReconnectableTransportError(err) &&
+		e.isCurrentConn(conn)
+}
+
+func (e *NativeExecutor) pushCleanupUnsubscribeContext() (context.Context, context.CancelFunc) {
+	timeout := pushCleanupUnsubscribeTimeout
+	if e.opts.Timeout > 0 && e.opts.Timeout < timeout {
+		timeout = e.opts.Timeout
+	}
+	return context.WithTimeout(context.Background(), timeout)
 }
 
 // requestOnPushConnection sends a request on the connection that carries a

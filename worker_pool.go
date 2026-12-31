@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -243,9 +242,8 @@ func (k *workerPoolKeeper) applyHeartbeat(res WorkerHeartbeatResult) ([]string, 
 		// partitions this worker already held.
 		return nil, nil, false
 	}
-	changed := !slices.Equal(k.assigned, res.AssignedPartitions)
 	k.assigned = append([]string(nil), res.AssignedPartitions...)
-	if !changed || k.onChange == nil {
+	if k.onChange == nil {
 		return nil, nil, false
 	}
 	return append([]string(nil), k.assigned...), k.onChange, true
@@ -311,7 +309,7 @@ func (k *workerPoolKeeper) stopAsync() {
 }
 
 func (k *workerPoolKeeper) leaveBestEffort() {
-	if k == nil || k.client.isClosed() {
+	if k == nil || k.client == nil || k.client.isClosed() {
 		return
 	}
 	k.leaveOnce.Do(func() {

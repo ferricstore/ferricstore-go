@@ -357,7 +357,9 @@ func (e *NativeExecutor) requestOnceOnConnection(ctx context.Context, opcode uin
 		}
 		return frame.value, nil, false
 	case <-ctx.Done():
-		if nativeOpcodeDrainsOnCancellation(opcode) {
+		if nativeOpcodeAbandonsOnCancellation(opcode) {
+			e.abandonPendingDataRequest(requestID, conn)
+		} else if nativeOpcodeDrainsOnCancellation(opcode) {
 			// The native protocol has no per-request cancellation frame. Drain the
 			// connection without admitting new work, preserve unrelated requests
 			// already in flight, then reset it so an infinite blocker cannot retain
@@ -408,6 +410,10 @@ func nativeOpcodeUsesFlowCredit(opcode uint16) bool {
 
 func nativeOpcodeDrainsOnCancellation(opcode uint16) bool {
 	return nativeOpcodeUsesFlowCredit(opcode) || opcode == nativeOpShards
+}
+
+func nativeOpcodeAbandonsOnCancellation(opcode uint16) bool {
+	return opcode == nativeOpFlowPushSubscribe || opcode == nativeOpFlowPushUnsubscribe
 }
 
 type nativeCommandSession struct {
