@@ -107,6 +107,9 @@ type NativeExecutor struct {
 	compactPubSubPublish bool
 	compactStreamXAdd    bool
 	claimPreference      bool
+	claimStatePreference bool
+	workerHeartbeat      bool
+	flowArchive          bool
 	flow                 *nativeFlowController
 	replayWindowUpdate   map[string]any
 	connectInFlight      *nativeConnectAttempt
@@ -351,9 +354,9 @@ func (e *NativeExecutor) rememberConnectionState(args []any, command nativeComma
 }
 
 func (e *NativeExecutor) doNativeCommand(ctx context.Context, command nativeCommand) (any, error) {
-	value, err := e.requestWithReplayPolicy(
+	value, err := e.requestWithCapabilityAndReplayPolicy(
 		ctx, command.opcode, command.laneID, command.payload, command.flags,
-		command.budget, command.replayPolicy,
+		command.budget, command.replayPolicy, command.requiredCap,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", command.name, err)
@@ -580,9 +583,9 @@ func (e *NativeExecutor) pipelineSequentialWithoutGate(ctx context.Context, comm
 			continue
 		}
 		command.laneID = laneID
-		value, err := e.requestWithoutSessionGateWithReplayPolicy(
+		value, err := e.requestWithoutSessionGateWithOptions(
 			ctx, command.opcode, command.laneID, command.payload, command.flags,
-			command.budget, command.replayPolicy,
+			command.budget, command.replayPolicy, nil, command.requiredCap,
 		)
 		results[index] = pipelineItemResult{value: value, err: err}
 		if contextErr := requestContextError(ctx); contextErr != nil {

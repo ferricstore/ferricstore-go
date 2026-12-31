@@ -10,7 +10,9 @@ import (
 
 // nativePushRegistry holds the executor's open push subscriptions. A
 // subscription belongs to the connection that carried its SUBSCRIBE and ends
-// with it. Lock order: NativeExecutor.mu, then mu, then a subscription's mu.
+// with it. During preference rotation two subscription IDs briefly map to the
+// same FlowPushSubscription so already-delivered frames on the old ID are never
+// dropped. Lock order: NativeExecutor.mu, then mu, then a subscription's mu.
 type nativePushRegistry struct {
 	mu     sync.Mutex
 	subs   map[uint64]*FlowPushSubscription
@@ -18,18 +20,32 @@ type nativePushRegistry struct {
 }
 
 func (r *nativePushRegistry) add(sub *FlowPushSubscription) {
+	r.addID(sub.id, sub)
+}
+
+func (r *nativePushRegistry) addID(id uint64, sub *FlowPushSubscription) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.subs == nil {
 		r.subs = make(map[uint64]*FlowPushSubscription)
 	}
-	r.subs[sub.id] = sub
+	r.subs[id] = sub
 }
 
 func (r *nativePushRegistry) remove(id uint64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.subs, id)
+}
+
+func (r *nativePushRegistry) removeSubscription(target *FlowPushSubscription) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for id, sub := range r.subs {
+		if sub == target {
+			delete(r.subs, id)
+		}
+	}
 }
 
 func (r *nativePushRegistry) lookup(id uint64) *FlowPushSubscription {
@@ -41,11 +57,15 @@ func (r *nativePushRegistry) lookup(id uint64) *FlowPushSubscription {
 // endConnection ends every subscription conn carried.
 func (r *nativePushRegistry) endConnection(conn net.Conn) {
 	r.mu.Lock()
+	seen := make(map[*FlowPushSubscription]struct{})
 	var ended []*FlowPushSubscription
 	for id, sub := range r.subs {
 		if sub.conn == conn {
-			ended = append(ended, sub)
 			delete(r.subs, id)
+			if _, ok := seen[sub]; !ok {
+				seen[sub] = struct{}{}
+				ended = append(ended, sub)
+			}
 		}
 	}
 	r.mu.Unlock()
@@ -75,7 +95,7 @@ func (r *nativePushRegistry) deliverFrame(value any) error {
 	}
 	if frame.terminated != nil {
 		r.remove(id)
-		sub.end(frame.terminated)
+		sub.endFromServer(id, frame.terminated)
 		return nil
 	}
 	return sub.deliver(frame.jobs)
@@ -98,7 +118,8 @@ func (e *NativeExecutor) openPushSubscription(
 	e.mu.Lock()
 	conn := e.conn
 	supported := e.advertisesCompactCodecLocked(nativeOpFlowPushBatch, nativeCodecFlowPushBatch)
-	readable := e.claimPreference || len(claim.preferPartitions) == 0
+	statesReadable := len(claim.preferStates) == 0 || e.claimStatePreference
+	partitionsReadable := len(claim.preferPartitions) == 0 || e.claimPreference
 	e.mu.Unlock()
 	if conn == nil {
 		return nil, ErrFlowPushConnectionLost
@@ -106,29 +127,38 @@ func (e *NativeExecutor) openPushSubscription(
 	if !supported {
 		return nil, ErrFlowPushUnsupported
 	}
-	if !readable {
+	if !statesReadable {
+		return nil, ErrClaimStatePreferenceUnsupported
+	}
+	if !partitionsReadable {
 		return nil, ErrClaimPreferenceUnsupported
 	}
+	id := e.push.nextID.Add(1)
 	sub := &FlowPushSubscription{
-		exec: e, conn: conn, id: e.push.nextID.Add(1), laneID: e.nextDataLane(),
+		exec: e, conn: conn, id: id, laneID: e.nextDataLane(),
 		layout: compactClaimLayout(claim.returnMode), maxBatch: maxBatch,
-		ready: make(chan struct{}, 1), done: make(chan struct{}),
+		baseClaim:               claim,
+		outstandingCredits:      int(initialCredits),
+		currentPreferPartitions: append([]string(nil), claim.preferPartitions...),
+		currentPreferStates:     append([]string(nil), claim.preferStates...),
+		ready:                   make(chan struct{}, 1),
+		done:                    make(chan struct{}),
 	}
 	// Register before sending: the server may push a batch before its reply.
-	e.push.add(sub)
+	e.push.addID(id, sub)
 	if !e.isCurrentConn(conn) {
-		e.push.remove(sub.id)
+		e.push.remove(id)
 		sub.end(ErrFlowPushConnectionLost)
 		return nil, ErrFlowPushConnectionLost
 	}
 	payload := nativeFlowPushSubscribePayload{
-		subscriptionID: sub.id, initialCredits: initialCredits, maxBatch: uint32(maxBatch), claim: claim,
+		subscriptionID: id, initialCredits: initialCredits, maxBatch: uint32(maxBatch), claim: claim,
 	}
 	_, err, _ = e.requestOnceOnConnection(ctx, nativeOpFlowPushSubscribe, sub.laneID, payload, nativeFlagCustomPayload, conn, true)
 	if err == nil {
 		return sub, nil
 	}
-	e.push.remove(sub.id)
+	e.push.remove(id)
 	sub.end(err)
 	var notSent *commandNotSentError
 	var refused NativeError
@@ -138,9 +168,62 @@ func (e *NativeExecutor) openPushSubscription(
 		if cancel != nil {
 			defer cancel()
 		}
-		_ = e.writeNoReply(unsubscribeCtx, nativeOpFlowPushUnsubscribe, sub.laneID, nativeFlowPushUnsubscribeBody(sub.id), conn)
+		_ = e.writeNoReply(unsubscribeCtx, nativeOpFlowPushUnsubscribe, sub.laneID, nativeFlowPushUnsubscribeBody(id), conn)
 	}
 	return nil, err
+}
+
+// subscribeReplacementOnPushConnection opens a replacement subscription ID on
+// sub's existing connection before the old subscription is unsubscribed.
+func (e *NativeExecutor) subscribeReplacementOnPushConnection(
+	ctx context.Context,
+	sub *FlowPushSubscription,
+	claim nativeFlowClaimDuePayload,
+	initialCredits uint32,
+) (uint64, error) {
+	ctx, release, err := e.beginPushRequest(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+	e.mu.Lock()
+	sameConn := e.conn == sub.conn
+	statesReadable := len(claim.preferStates) == 0 || e.claimStatePreference
+	partitionsReadable := len(claim.preferPartitions) == 0 || e.claimPreference
+	e.mu.Unlock()
+	if !sameConn {
+		return 0, ErrFlowPushConnectionLost
+	}
+	if !statesReadable {
+		return 0, ErrClaimStatePreferenceUnsupported
+	}
+	if !partitionsReadable {
+		return 0, ErrClaimPreferenceUnsupported
+	}
+	newID := e.push.nextID.Add(1)
+	e.push.addID(newID, sub)
+	if !e.isCurrentConn(sub.conn) {
+		e.push.remove(newID)
+		return 0, ErrFlowPushConnectionLost
+	}
+	payload := nativeFlowPushSubscribePayload{
+		subscriptionID: newID, initialCredits: initialCredits, maxBatch: uint32(sub.maxBatch), claim: claim,
+	}
+	_, err, _ = e.requestOnceOnConnection(ctx, nativeOpFlowPushSubscribe, sub.laneID, payload, nativeFlagCustomPayload, sub.conn, true)
+	if err == nil {
+		return newID, nil
+	}
+	e.push.remove(newID)
+	var notSent *commandNotSentError
+	var refused NativeError
+	if !errors.As(err, &notSent) && !errors.As(err, &refused) {
+		unsubscribeCtx, cancel := nativeContextWithBudget(context.Background(), e.opts.Timeout, nativeRequestBudget{})
+		if cancel != nil {
+			defer cancel()
+		}
+		_ = e.writeNoReply(unsubscribeCtx, nativeOpFlowPushUnsubscribe, sub.laneID, nativeFlowPushUnsubscribeBody(newID), sub.conn)
+	}
+	return 0, err
 }
 
 // requestOnPushConnection sends a request on the connection that carries a

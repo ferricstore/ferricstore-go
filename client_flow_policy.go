@@ -71,6 +71,11 @@ func (c *Client) SetPolicy(ctx context.Context, flowType string, opt PolicyOptio
 	if opt.IndexedStateMeta != "" || opt.IndexedStateMetaSet {
 		args = append(args, "INDEXED_STATE_META", opt.IndexedStateMeta)
 	}
+	if opt.Archive != "" {
+		args = append(args, "ARCHIVE", opt.Archive)
+	} else if opt.ClearArchive {
+		args = append(args, "ARCHIVE", "NONE")
+	}
 	appendPolicyRetention(&args, opt.RetentionTTLMS, opt.HistoryMaxEvents)
 	if opt.Retry != nil {
 		appendRetryPolicy(&args, *opt.Retry)
@@ -102,6 +107,9 @@ func (c *Client) SetPolicy(ctx context.Context, flowType string, opt PolicyOptio
 	}
 	value, err := c.typedReply(ctx, args...)
 	if err != nil {
+		if opt.Archive != "" || opt.ClearArchive {
+			err = wrapFlowArchivePolicyError(err)
+		}
 		return PolicySnapshot{}, policySetError(flowType, opt.ExpectedGeneration, err)
 	}
 	snapshot, err := decodePolicySnapshot(value, flowType, "")
@@ -136,8 +144,18 @@ func validateAppliedPolicy(policy map[string]any, opt PolicyOptions) error {
 	if err := validateAppliedRetention(policy["retention"], opt.RetentionTTLMS, opt.HistoryMaxEvents, "type"); err != nil {
 		return err
 	}
-	if opt.MaxActiveMS == nil && opt.MaxReleases == nil && opt.Retry == nil && len(opt.States) == 0 && len(opt.StatePolicies) == 0 && opt.IndexedAttributes == nil && opt.IndexedStateMeta == "" && !opt.IndexedStateMetaSet {
+	if opt.MaxActiveMS == nil && opt.MaxReleases == nil && opt.Retry == nil && len(opt.States) == 0 && len(opt.StatePolicies) == 0 && opt.IndexedAttributes == nil && opt.IndexedStateMeta == "" && !opt.IndexedStateMetaSet && opt.Archive == "" && !opt.ClearArchive {
 		return nil
+	}
+	if opt.Archive != "" {
+		raw, exists := policy["archive"]
+		if !exists || asString(raw) != opt.Archive {
+			return fmt.Errorf("FLOW.POLICY.SET response omitted archive class %q", opt.Archive)
+		}
+	} else if opt.ClearArchive {
+		if raw, exists := policy["archive"]; exists && raw != nil && asString(raw) != "" {
+			return fmt.Errorf("FLOW.POLICY.SET response retained archive class %q after ClearArchive", asString(raw))
+		}
 	}
 	if opt.IndexedAttributes != nil {
 		raw, exists := policy["indexed_attributes"]

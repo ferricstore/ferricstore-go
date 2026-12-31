@@ -40,9 +40,21 @@ func (w *QueueWorker) RunForever(ctx context.Context, interval time.Duration) (Q
 		})
 		defer login.stop()
 	}
+	var pool *workerPoolKeeper
+	if w.Options.WorkerPool != nil {
+		if _, err := w.Options.withDefaults(); err != nil {
+			return QueueWorkerResult{}, err
+		}
+		var err error
+		pool, err = startWorkerPoolKeeper(ctx, w.client, w.Worker, *w.Options.WorkerPool, w.Options.Logger, nil)
+		if err != nil {
+			return QueueWorkerResult{}, err
+		}
+		defer pool.stopAndLeave()
+	}
 	var total QueueWorkerResult
 	loop := w.loop(interval, drain, func() turn {
-		result, done := w.runOnce(ctx, drain, login)
+		result, done := w.runOnce(ctx, drain, login, pool)
 		total.add(result)
 		return done
 	})
@@ -80,8 +92,22 @@ func (w *QueueWorker) Start(ctx context.Context, interval time.Duration) *QueueW
 			handle.drain.beginGraceful("login_expiring")
 		})
 		defer login.stop()
+		var pool *workerPoolKeeper
+		if w.Options.WorkerPool != nil {
+			if _, err := w.Options.withDefaults(); err != nil {
+				handle.setError(err)
+				return
+			}
+			var err error
+			pool, err = startWorkerPoolKeeper(ctx, w.client, w.Worker, *w.Options.WorkerPool, w.Options.Logger, nil)
+			if err != nil {
+				handle.setError(err)
+				return
+			}
+			defer pool.stopAndLeave()
+		}
 		loop := w.loop(interval, handle.drain, func() turn {
-			result, done := w.runOnce(ctx, handle.drain, login)
+			result, done := w.runOnce(ctx, handle.drain, login, pool)
 			handle.add(result)
 			return done
 		})
@@ -199,9 +225,21 @@ func (w *WorkflowWorker) RunForever(ctx context.Context, interval time.Duration)
 		})
 		defer login.stop()
 	}
+	var pool *workerPoolKeeper
+	if w.workflow != nil && w.Options.WorkerPool != nil {
+		if _, err := w.Options.withDefaults(); err != nil {
+			return WorkflowWorkerResult{}, err
+		}
+		var err error
+		pool, err = startWorkerPoolKeeper(ctx, w.workflow.client, w.Worker, *w.Options.WorkerPool, w.Options.Logger, nil)
+		if err != nil {
+			return WorkflowWorkerResult{}, err
+		}
+		defer pool.stopAndLeave()
+	}
 	var total WorkflowWorkerResult
 	loop := w.loop(interval, drain, func() turn {
-		result, done := w.runOnce(ctx, drain, login)
+		result, done := w.runOnce(ctx, drain, login, pool)
 		total.add(result)
 		return done
 	})
@@ -235,8 +273,22 @@ func (w *WorkflowWorker) Start(ctx context.Context, interval time.Duration) *Wor
 			})
 			defer login.stop()
 		}
+		var pool *workerPoolKeeper
+		if w.workflow != nil && w.Options.WorkerPool != nil {
+			if _, err := w.Options.withDefaults(); err != nil {
+				handle.setError(err)
+				return
+			}
+			var err error
+			pool, err = startWorkerPoolKeeper(ctx, w.workflow.client, w.Worker, *w.Options.WorkerPool, w.Options.Logger, nil)
+			if err != nil {
+				handle.setError(err)
+				return
+			}
+			defer pool.stopAndLeave()
+		}
 		loop := w.loop(interval, handle.drain, func() turn {
-			result, done := w.runOnce(ctx, handle.drain, login)
+			result, done := w.runOnce(ctx, handle.drain, login, pool)
 			handle.add(result)
 			return done
 		})

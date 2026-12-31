@@ -9,6 +9,7 @@ import (
 type nativeFlowQueryShape struct {
 	leadingFields  []string
 	repeatedStates bool
+	preferStates   bool
 }
 
 func buildFlowClaimDueAnyNative(args []any) (nativeCommand, bool, error) {
@@ -17,7 +18,7 @@ func buildFlowClaimDueAnyNative(args []any) (nativeCommand, bool, error) {
 	}
 	return buildFlowQueryNative(
 		"FLOW.CLAIM_DUE", nativeOpFlowClaimDue, args,
-		nativeFlowQueryShape{leadingFields: []string{"type"}, repeatedStates: true},
+		nativeFlowQueryShape{leadingFields: []string{"type"}, repeatedStates: true, preferStates: true},
 	)
 }
 
@@ -41,7 +42,11 @@ func buildFlowQueryNative(
 	if !ok {
 		return nativeCommand{}, false, nil
 	}
-	return nativeCommand{name: name, opcode: opcode, laneID: 1, payload: payload}, true, nil
+	var requiredCap nativeServerCapability
+	if states, exists := payload["prefer_states"].([]string); exists && len(states) > 0 {
+		requiredCap = nativeCapClaimStatePreference
+	}
+	return nativeCommand{name: name, opcode: opcode, laneID: 1, payload: payload, requiredCap: requiredCap}, true, nil
 }
 
 func appendFlowQueryOptions(payload map[string]any, args []any, shape nativeFlowQueryShape) (bool, error) {
@@ -63,7 +68,10 @@ func appendFlowQueryOptions(payload map[string]any, args []any, shape nativeFlow
 			payload["values"] = appendNativeListValue(payload["values"], asString(args[index+1]))
 			index += 2
 			continue
-		case "PARTITIONS", "PREFER_PARTITIONS":
+		case "PARTITIONS", "PREFER_PARTITIONS", "PREFER_STATES":
+			if token == "PREFER_STATES" && !shape.preferStates {
+				return false, errors.New("FLOW.RECLAIM does not support PREFER_STATES")
+			}
 			if index+1 >= len(args) {
 				return false, fmt.Errorf("FLOW read %s requires a count", token)
 			}
@@ -75,14 +83,17 @@ func appendFlowQueryOptions(payload map[string]any, args []any, shape nativeFlow
 			if err != nil || count < minCount || count > int64(len(args)-index-2) {
 				return false, fmt.Errorf("FLOW read %s has invalid count", token)
 			}
-			partitions := make([]string, int(count))
-			for item := range partitions {
-				partitions[item] = asString(args[index+2+item])
+			items := make([]string, int(count))
+			for item := range items {
+				items[item] = asString(args[index+2+item])
 			}
-			if token == "PARTITIONS" {
-				payload["partition_keys"] = partitions
-			} else {
-				payload["prefer_partitions"] = partitions
+			switch token {
+			case "PARTITIONS":
+				payload["partition_keys"] = items
+			case "PREFER_PARTITIONS":
+				payload["prefer_partitions"] = items
+			case "PREFER_STATES":
+				payload["prefer_states"] = items
 			}
 			index += int(count) + 2
 			continue

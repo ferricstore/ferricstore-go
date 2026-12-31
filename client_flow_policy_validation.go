@@ -26,6 +26,9 @@ func validatePolicyOptions(flowType string, opt PolicyOptions) error {
 	if err := validatePolicyRetention(opt.RetentionTTLMS, opt.HistoryMaxEvents); err != nil {
 		return err
 	}
+	if err := validatePolicyArchive(opt.Archive, opt.ClearArchive); err != nil {
+		return err
+	}
 	if opt.ExpectedGeneration != nil &&
 		(*opt.ExpectedGeneration < 0 || *opt.ExpectedGeneration > maxFlowPolicyGeneration) {
 		return fmt.Errorf(
@@ -87,6 +90,28 @@ func validatePolicyOptions(flowType string, opt PolicyOptions) error {
 		}
 		if policy.MaxRunning < 0 {
 			return fmt.Errorf("flow state %q: flow policy max running must be positive", state)
+		}
+	}
+	return nil
+}
+
+func validatePolicyArchive(archive string, clearArchive bool) error {
+	if archive != "" && clearArchive {
+		return errors.New("flow policy Archive and ClearArchive are mutually exclusive")
+	}
+	if archive == "" {
+		return nil
+	}
+	if len(archive) > maxFlowArchiveClassBytes {
+		return fmt.Errorf("flow policy Archive must be between 1 and %d characters", maxFlowArchiveClassBytes)
+	}
+	if archive == "none" {
+		return errors.New("flow policy Archive cannot be \"none\"; use ClearArchive to remove it")
+	}
+	for index := 0; index < len(archive); index++ {
+		b := archive[index]
+		if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-') {
+			return fmt.Errorf("flow policy Archive %q may contain only lowercase ASCII letters, digits, and hyphens", archive)
 		}
 	}
 	return nil

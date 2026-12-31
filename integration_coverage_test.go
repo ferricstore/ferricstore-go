@@ -44,6 +44,13 @@ func (e *integrationTrackingExecutor) latestServerClock() (serverClockObservatio
 	return serverClockObservation{}, false
 }
 
+func (e *integrationTrackingExecutor) checkServerCapability(ctx context.Context, cap nativeServerCapability) error {
+	if checker, ok := e.inner.(nativeCapabilityChecker); ok {
+		return checker.checkServerCapability(ctx, cap)
+	}
+	return nil
+}
+
 func (e *integrationTrackingExecutor) Do(ctx context.Context, args ...any) (any, error) {
 	value, err := e.inner.Do(ctx, args...)
 	if err == nil {
@@ -495,6 +502,11 @@ func expectedIntegrationCommands() []string {
 		"FLOW.APPROVAL.LIST",
 		"FLOW.APPROVAL.REJECT",
 		"FLOW.APPROVAL.REQUEST",
+		"FLOW.ARCHIVE.ERASE",
+		"FLOW.ARCHIVE.GET",
+		"FLOW.ARCHIVE.LIST",
+		"FLOW.ARCHIVE.RESTORE",
+		"FLOW.ARCHIVE.STATUS",
 		"FLOW.ATTRIBUTES",
 		"FLOW.ATTRIBUTE_VALUES",
 		"FLOW.BUDGET.COMMIT",
@@ -563,6 +575,9 @@ func expectedIntegrationCommands() []string {
 		"FLOW.TRANSITION_MANY",
 		"FLOW.VALUE.MGET",
 		"FLOW.VALUE.PUT",
+		"FLOW.WORKER_HEARTBEAT",
+		"FLOW.WORKER_LEAVE",
+		"FLOW.WORKERS",
 		"PING",
 	}
 }

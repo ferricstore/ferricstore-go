@@ -248,8 +248,13 @@ works on many conversations at once.
 ## Policies
 
 `InstallPolicy` stores what holds for every Flow of the type: retries, FIFO
-states, time limits, what can be searched. See [Retries and errors](retries.md#the-policy) for the settings
-and for changing one safely.
+states, time limits, what can be searched, and optional
+[S3 archiving](archive.md). See [Retries and errors](retries.md#the-policy) for
+the settings and for changing one safely.
+
+Workflow workers also accept `PreferStates`, `PreferStatesFunc`, and opt-in
+`WorkerPool` on `WorkerOptions` (see
+[Preferred states and worker pools](queues.md#preferred-states-and-worker-pools)).
 
 ## Next
 

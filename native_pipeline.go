@@ -24,8 +24,8 @@ func (e *NativeExecutor) pipelineChunkWithoutGate(ctx context.Context, commands 
 		}
 		return e.splitOversizedPipelineChunk(ctx, commands, laneID, maxFrameBytes)
 	}
-	value, err := e.requestWithoutSessionGateWithReplayPolicy(
-		ctx, nativeOpPipeline, laneID, payload, flags, policy.budget, policy.replayPolicy,
+	value, err := e.requestWithoutSessionGateWithOptions(
+		ctx, nativeOpPipeline, laneID, payload, flags, policy.budget, policy.replayPolicy, nil, policy.requiredCaps,
 	)
 	if err != nil {
 		var limitErr nativeEncodeLimitError
@@ -45,8 +45,8 @@ func (e *NativeExecutor) pipelineChunkWithoutGate(ctx context.Context, commands 
 		if err := waitNativeRetry(ctx, delay); err != nil {
 			return nil, err
 		}
-		value, err = e.requestWithoutSessionGateWithReplayPolicy(
-			ctx, nativeOpPipeline, laneID, payload, flags, policy.budget, policy.replayPolicy,
+		value, err = e.requestWithoutSessionGateWithOptions(
+			ctx, nativeOpPipeline, laneID, payload, flags, policy.budget, policy.replayPolicy, nil, policy.requiredCaps,
 		)
 		if err != nil {
 			return nil, &pipelineChunkExecutionError{

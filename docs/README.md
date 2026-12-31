@@ -32,6 +32,7 @@ field is in the [API reference](https://pkg.go.dev/github.com/ferricstore/ferric
 | [Budgets, limits, circuits, approvals and effects](governance.md) | keep spending and outside calls within bounds, and ask a person first |
 | [Queries](queries.md) | list, count and page through Flows |
 | [History](history.md) | see what happened to one Flow, step by step |
+| [Keeping finished Flows in S3](archive.md) | archive expired Flows to S3 packs, read, list, restore and erase them |
 
 **Running it**
 

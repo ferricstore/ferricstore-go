@@ -1,6 +1,6 @@
 # Benchmarks
 
-Run benchmarks against `ferricstore2` (`v0.2.17`) exposing the native protocol on `127.0.0.1:6388`.
+Run benchmarks against `ferricstore2` (`v0.2.18`) exposing the native protocol on `127.0.0.1:6388`.
 
 The SDK defaults are latency-first: one native connection, no hidden auto-batching, 30s request timeout, 30s TCP keepalive/idle heartbeat. High connection counts and pipeline depth are benchmark knobs, not production defaults.
 

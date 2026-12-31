@@ -299,6 +299,8 @@ var flowGovernanceScopeCommands = map[string]bool{
 }
 
 var flowStateIDCommands = map[string]bool{
+	"FLOW.ARCHIVE.ERASE":     true,
+	"FLOW.ARCHIVE.RESTORE":   true,
 	"FLOW.CANCEL":            true,
 	"FLOW.COMPLETE":          true,
 	"FLOW.CREATE":            true,

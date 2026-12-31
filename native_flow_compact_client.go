@@ -84,11 +84,15 @@ func (c *Client) tryClaimDueNativeCompact(ctx context.Context, opt ClaimDueOptio
 	payload := compactClaimDuePayload(opt, leaseMS, limit)
 	budget := nativeBlockingMillisecondsBudget(payload.blockMS)
 	var capable func(*NativeExecutor) bool
-	if len(opt.PreferPartitions) > 0 {
+	if len(opt.PreferPartitions) > 0 || len(opt.PreferStates) > 0 {
 		capable = func(e *NativeExecutor) bool { return e.readsCompactClaimLocked(opt) }
 	}
+	var requiredCap nativeServerCapability
+	if len(opt.PreferStates) > 0 {
+		requiredCap = nativeCapClaimStatePreference
+	}
 	value, err := native.requestWithBudgetAndCapability(
-		ctx, nativeOpFlowClaimDue, nativeAutoLaneID, payload, nativeFlagCustomPayload, budget, capable,
+		ctx, nativeOpFlowClaimDue, nativeAutoLaneID, payload, nativeFlagCustomPayload, budget, capable, requiredCap,
 	)
 	if errors.Is(err, errNativeCompactUnsupported) {
 		return nil, false, nil
@@ -133,7 +137,7 @@ func compactClaimDuePayload(opt ClaimDueOptions, leaseMS int64, limit int) nativ
 		flowType: opt.Type, worker: opt.Worker, leaseMS: leaseMS, limit: int64(limit),
 		blockMS: blockMS, reclaimExpired: reclaimExpired, reclaimRatio: reclaimRatio,
 		priority: priority, returnMode: returnMode,
-		preferPartitions: opt.PreferPartitions, preferWindowMS: opt.PreferWindowMS,
+		preferPartitions: opt.PreferPartitions, preferStates: opt.PreferStates, preferWindowMS: opt.PreferWindowMS,
 	}
 	if opt.State != "" {
 		payload.state = opt.State

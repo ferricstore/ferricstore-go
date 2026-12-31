@@ -219,6 +219,44 @@ Workflow workers take the same options, and so do `ClaimDueOptions` and
 `ReclaimOptions`, for loops of your own. Older servers refuse such a claim, and
 `OpenPushSubscription` returns `ErrClaimPreferenceUnsupported`.
 
+### Preferred states and worker pools
+
+With `ferricstore2` `v0.2.18` or newer, claims and workers can also prefer
+specific states via `PreferStates` (or `PreferStatesFunc` on `WorkerOptions`),
+sharing `PreferWindowMS`. Up to 16 unique non-empty states are allowed
+(excluding `"running"` and `"any"`), and
+`max(1, len(PreferPartitions)) * max(1, len(PreferStates))` may be at most 64.
+When both are set, the partition decides first and the state second.
+
+Workers that share a warm set of partitions can opt into server-managed
+rendezvous partition assignment via `WorkerPool` (off by default—existing
+workers send zero heartbeat commands):
+
+```go
+pooled := queue.Worker("gpu-1", func(ctx context.Context, job ferricstore.FlowRecord) error {
+	return nil
+}, ferricstore.WorkerOptions{
+	PartitionKey: "ANY",
+	WorkerPool: &ferricstore.WorkerPoolOptions{
+		Pool:          "render",
+		PartitionKeys: []string{"anime", "photo", "comic", "sketch"},
+		TTLMS:         30_000,
+	},
+})
+running := pooled.Start(ctx, time.Second)
+_, err := running.Drain(ferricstore.DrainOptions{Timeout: 10 * time.Second})
+if err != nil {
+	return err
+}
+```
+
+On start, the worker sends an initial `FLOW.WORKER_HEARTBEAT` (failing fast
+with `ErrWorkerHeartbeatUnsupported` on older servers), refreshes every
+`TTLMS / 3`, slices assigned partitions to fit `PreferStates`, and sends
+`FLOW.WORKER_LEAVE` on clean stop/drain after finishing or releasing held Flows.
+Use `Client.WorkerHeartbeat`, `Client.WorkerLeave`, and `Client.ListWorkers`
+directly when building custom loops.
+
 ## A loop of your own
 
 A worker is a convenience over three calls: `ClaimDue` (or `ClaimJobs`, without

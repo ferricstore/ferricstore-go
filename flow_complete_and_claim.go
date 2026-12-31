@@ -115,6 +115,11 @@ func (c *Client) CompleteAndClaim(ctx context.Context, opt CompleteAndClaimOptio
 	if err := validateClaimDueOptions(opt.Claim); err != nil {
 		return CompleteAndClaimResult{}, err
 	}
+	if len(opt.Claim.PreferStates) > 0 {
+		if err := c.checkServerCapability(ctx, nativeCapClaimStatePreference); err != nil {
+			return CompleteAndClaimResult{}, err
+		}
+	}
 	result, fused, err := c.tryCompleteAndClaimFused(ctx, opt)
 	if fused || err != nil {
 		return result, err
@@ -162,12 +167,17 @@ func (c *Client) tryCompleteAndClaimFused(ctx context.Context, opt CompleteAndCl
 	claim := compactClaimDuePayload(opt.Claim, leaseMS, limit)
 	payload := nativeFlowCompleteAndClaimPayload{complete: complete, claim: claim}
 	budget := nativeBlockingMillisecondsBudget(claim.blockMS)
+	var requiredCap nativeServerCapability
+	if len(opt.Claim.PreferStates) > 0 {
+		requiredCap = nativeCapClaimStatePreference
+	}
 	value, err := native.requestWithBudgetAndCapability(
 		ctx, nativeOpFlowCompleteAndClaim, nativeAutoLaneID, payload, nativeFlagCustomPayload, budget,
 		func(e *NativeExecutor) bool {
 			return e.advertisesCompactCodecLocked(nativeOpFlowCompleteAndClaim, nativeCodecFlowCompleteAndClaim) &&
 				e.readsCompactClaimLocked(opt.Claim)
 		},
+		requiredCap,
 	)
 	if errors.Is(err, errNativeCompactUnsupported) {
 		return CompleteAndClaimResult{}, false, nil

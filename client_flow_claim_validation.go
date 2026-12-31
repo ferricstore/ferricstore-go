@@ -36,10 +36,12 @@ func validateClaimDueOptions(opt ClaimDueOptions) error {
 	if opt.ForkGroup != "" && (opt.PartitionKey != "" || len(opt.PartitionKeys) > 0) {
 		return errors.New("flow fork claims take the fork group's partition; drop the partition")
 	}
-	if err := validateClaimPreference(opt.PreferPartitions, opt.PreferWindowMS); err != nil {
+	if err := validateFlowStateFilters(opt.States); err != nil {
 		return err
 	}
-	return validateFlowStateFilters(opt.States)
+	return validateClaimPreferenceWithStates(
+		opt.PreferPartitions, opt.PreferStates, opt.PreferWindowMS, opt.State, opt.States,
+	)
 }
 
 func validateReclaimOptions(opt ReclaimOptions) error {

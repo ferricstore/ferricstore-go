@@ -41,9 +41,11 @@ func isBlockingCommand(args []any) bool {
 type nativeCommandExecutionPolicy struct {
 	budget       nativeRequestBudget
 	replayPolicy nativeReplayPolicy
+	requiredCaps nativeServerCapability
 }
 
 func (p *nativeCommandExecutionPolicy) add(command nativeCommand) {
+	p.requiredCaps |= command.requiredCap
 	if command.replayPolicy == nativeReplayNever {
 		p.replayPolicy = nativeReplayNever
 	}

@@ -78,4 +78,12 @@ const (
 	nativeOpFlowPushBatch          = 0x0260
 	nativeOpFlowRelease            = 0x0261
 	nativeOpFlowReleaseMany        = 0x0262
+	nativeOpFlowWorkerHeartbeat    = 0x0263
+	nativeOpFlowWorkerLeave        = 0x0264
+	nativeOpFlowWorkers            = 0x0265
+	nativeOpFlowArchiveStatus      = 0x0266
+	nativeOpFlowArchiveGet         = 0x0267
+	nativeOpFlowArchiveList        = 0x0268
+	nativeOpFlowArchiveRestore     = 0x0269
+	nativeOpFlowArchiveErase       = 0x026A
 )

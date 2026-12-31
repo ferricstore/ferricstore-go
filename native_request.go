@@ -30,13 +30,33 @@ func (e *NativeExecutor) requestWithBudgetAndCapability(
 	flags byte,
 	budget nativeRequestBudget,
 	capable func(*NativeExecutor) bool,
+	requiredCap nativeServerCapability,
 ) (any, error) {
 	if err := e.sessionGate.readLock(ctx); err != nil {
 		return nil, markCommandNotSent(err)
 	}
 	defer e.sessionGate.readUnlock()
 	return e.requestWithoutSessionGateWithOptions(
-		ctx, opcode, laneID, payload, flags, budget, nativeReplayDefault, capable,
+		ctx, opcode, laneID, payload, flags, budget, nativeReplayDefault, capable, requiredCap,
+	)
+}
+
+func (e *NativeExecutor) requestWithCapabilityAndReplayPolicy(
+	ctx context.Context,
+	opcode uint16,
+	laneID uint32,
+	payload any,
+	flags byte,
+	budget nativeRequestBudget,
+	replayPolicy nativeReplayPolicy,
+	requiredCap nativeServerCapability,
+) (any, error) {
+	if err := e.sessionGate.readLock(ctx); err != nil {
+		return nil, markCommandNotSent(err)
+	}
+	defer e.sessionGate.readUnlock()
+	return e.requestWithoutSessionGateWithOptions(
+		ctx, opcode, laneID, payload, flags, budget, replayPolicy, nil, requiredCap,
 	)
 }
 
@@ -49,12 +69,8 @@ func (e *NativeExecutor) requestWithReplayPolicy(
 	budget nativeRequestBudget,
 	replayPolicy nativeReplayPolicy,
 ) (any, error) {
-	if err := e.sessionGate.readLock(ctx); err != nil {
-		return nil, markCommandNotSent(err)
-	}
-	defer e.sessionGate.readUnlock()
-	return e.requestWithoutSessionGateWithReplayPolicy(
-		ctx, opcode, laneID, payload, flags, budget, replayPolicy,
+	return e.requestWithCapabilityAndReplayPolicy(
+		ctx, opcode, laneID, payload, flags, budget, replayPolicy, nativeCapNone,
 	)
 }
 
@@ -74,7 +90,7 @@ func (e *NativeExecutor) requestWithoutSessionGateWithReplayPolicy(
 	replayPolicy nativeReplayPolicy,
 ) (any, error) {
 	return e.requestWithoutSessionGateWithOptions(
-		ctx, opcode, laneID, payload, flags, budget, replayPolicy, nil,
+		ctx, opcode, laneID, payload, flags, budget, replayPolicy, nil, nativeCapNone,
 	)
 }
 
@@ -87,6 +103,7 @@ func (e *NativeExecutor) requestWithoutSessionGateWithOptions(
 	budget nativeRequestBudget,
 	replayPolicy nativeReplayPolicy,
 	capable func(*NativeExecutor) bool,
+	requiredCap nativeServerCapability,
 ) (any, error) {
 	if err := e.beginRequest(); err != nil {
 		return nil, markCommandNotSent(err)
@@ -112,7 +129,7 @@ func (e *NativeExecutor) requestWithoutSessionGateWithOptions(
 		if contextErr := requestContextError(ctx); contextErr != nil {
 			return nil, contextErr
 		}
-		value, err, retryable := e.requestOnce(ctx, opcode, laneID, payload, flags, budget, capable)
+		value, err, retryable := e.requestOnce(ctx, opcode, laneID, payload, flags, budget, capable, requiredCap)
 		if err == nil {
 			return value, nil
 		}
@@ -240,6 +257,7 @@ func (e *NativeExecutor) requestOnce(
 	flags byte,
 	budget nativeRequestBudget,
 	capable func(*NativeExecutor) bool,
+	requiredCap nativeServerCapability,
 ) (any, error, bool) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -259,6 +277,12 @@ func (e *NativeExecutor) requestOnce(
 	}
 	e.mu.Lock()
 	conn := e.conn
+	if conn != nil && requiredCap != nativeCapNone {
+		if capErr := e.checkCapabilitiesLocked(requiredCap); capErr != nil {
+			e.mu.Unlock()
+			return nil, markCommandNotSent(capErr), false
+		}
+	}
 	if conn != nil && capable != nil && !capable(e) {
 		e.mu.Unlock()
 		return nil, markCommandNotSent(errNativeCompactUnsupported), false
@@ -440,6 +464,14 @@ func (s *nativeCommandSession) Do(ctx context.Context, args ...any) (any, error)
 	command, err := buildNativeCommand(args)
 	if err != nil {
 		return nil, err
+	}
+	if command.requiredCap != nativeCapNone {
+		s.exec.mu.Lock()
+		capErr := s.exec.checkCapabilitiesLocked(command.requiredCap)
+		s.exec.mu.Unlock()
+		if capErr != nil {
+			return nil, fmt.Errorf("%s: %w", command.name, markCommandNotSent(capErr))
+		}
 	}
 	if command.laneID != 0 {
 		command.laneID = s.lane
