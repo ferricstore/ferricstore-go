@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -92,10 +93,31 @@ func resolveWorkerPoolMemberName(explicit, fallbackPrefix string) string {
 		suffix = fmt.Sprintf("%d-%d", time.Now().UnixNano(), workerPoolInstanceSeq.Add(1))
 	}
 	maxPrefix := maxWorkerPoolNameBytes - 1 - len(suffix)
-	if len(prefix) > maxPrefix {
-		prefix = prefix[:maxPrefix]
+	prefix = truncateUTF8Bytes(prefix, maxPrefix)
+	if prefix == "" {
+		return truncateUTF8Bytes(suffix, maxWorkerPoolNameBytes)
 	}
 	return prefix + "-" + suffix
+}
+
+// truncateUTF8Bytes truncates s to at most maxBytes bytes without splitting a
+// multi-byte UTF-8 sequence.
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := 0
+	for cut < len(s) {
+		_, size := utf8.DecodeRuneInString(s[cut:])
+		if cut+size > maxBytes {
+			break
+		}
+		cut += size
+	}
+	return s[:cut]
 }
 
 // capAssignedPartitions slices assigned partitions to fit the server's
@@ -192,6 +214,15 @@ func (k *workerPoolKeeper) setOnChange(fn func([]string)) {
 	k.mu.Unlock()
 }
 
+func (k *workerPoolKeeper) assignedSnapshot() []string {
+	if k == nil {
+		return nil
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return append([]string(nil), k.assigned...)
+}
+
 func (k *workerPoolKeeper) preferredPartitions(preferStatesCount int) []string {
 	if k == nil {
 		return nil
@@ -244,7 +275,7 @@ func (k *workerPoolKeeper) run() {
 			// Failed periodic heartbeats must never stop claiming; keep the
 			// last assigned partitions and retry on the next interval.
 			workerLogger(k.logger).Warn("ferricstore: periodic worker pool heartbeat failed; keeping current partitions",
-				"pool", k.pool, "worker", k.worker)
+				"pool", k.pool, "worker", k.worker, "error", err)
 			continue
 		}
 		if updated, cb, notify := k.applyHeartbeat(res); notify {

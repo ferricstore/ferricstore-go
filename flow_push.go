@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"math"
 	"net"
-	"slices"
 	"sync"
 	"time"
 )
 
-const pushRotateTimeout = 5 * time.Second
+const (
+	pushRotateTimeout            = 5 * time.Second
+	maxDrainingPushSubscriptions = 16
+)
 
 // How a push subscription can end or fail to start.
 var (
@@ -65,9 +67,12 @@ type PushSubscriptionOptions struct {
 	OnLoginExpiring func(LoginExpiringEvent)
 	// WorkerPool opts this push subscription into server-assigned partition
 	// preference via FLOW.WORKER_HEARTBEAT (ferricstore2 0.2.18 or newer). When
-	// the assigned partitions change, the subscription opens a new server push
-	// subscription before unsubscribing the old one so already-delivered Flows
-	// are never dropped. Cannot be combined with Claim.PreferPartitions.
+	// the assigned partitions change, the subscription opens a zero-credit
+	// replacement subscription for subsequent grants and drains the previous
+	// subscription's remaining credits before unsubscribing it so leased Flows
+	// are never dropped or leaked. Until the previous subscription's remaining
+	// credits are consumed, up to that many Flows may still arrive under the
+	// previous preference. Cannot be combined with Claim.PreferPartitions.
 	WorkerPool *WorkerPoolOptions
 }
 
@@ -75,20 +80,30 @@ type PushSubscriptionOptions struct {
 // due, already claimed for you. It lives on one connection and ends with it.
 // Make one with [Client.OpenPushSubscription].
 type FlowPushSubscription struct {
-	exec      *NativeExecutor
-	conn      net.Conn
-	laneID    uint32
-	layout    nativeCompactClaimLayout
-	maxBatch  int
-	baseClaim nativeFlowClaimDuePayload
-	filterSt  string
+	exec        *NativeExecutor
+	conn        net.Conn
+	laneID      uint32
+	layout      nativeCompactClaimLayout
+	maxBatch    int
+	baseClaim   nativeFlowClaimDuePayload
+	filterSt    string
+	maxDraining int
 
-	rotateMu sync.Mutex
+	// Internal hooks for deterministic unit testing of interleavings.
+	sendGrantFn   func(context.Context, uint64, uint32) error
+	unsubscribeFn func(context.Context, uint64) error
+
+	// switchMu serializes preference switches without ever being held across
+	// GrantCredits or connection-reader delivery/close callbacks.
+	switchMu sync.Mutex
 
 	mu                      sync.Mutex
 	id                      uint64
+	active                  *pushSubState
+	byID                    map[uint64]*pushSubState
+	draining                map[uint64]*pushSubState
+	slotChanged             chan struct{}
 	batches                 [][]ClaimedItem
-	outstandingCredits      int
 	currentPreferPartitions []string
 	currentPreferStates     []string
 	ended                   bool
@@ -97,6 +112,13 @@ type FlowPushSubscription struct {
 	done                    chan struct{}
 	loginKeeper             *workerLoginKeeper
 	poolKeeper              *workerPoolKeeper
+	poolAssigned            []string
+	poolUpdatePending       bool
+	poolUpdateRunning       bool
+
+	bgCtx    context.Context
+	bgCancel context.CancelFunc
+	bgWG     sync.WaitGroup
 }
 
 // OpenPushSubscription has the server send jobs as they become due, instead of
@@ -204,9 +226,13 @@ func (s *FlowPushSubscription) ID() uint64 {
 }
 
 // UpdatePreferences replaces the subscription's preferred partitions and/or
-// preferred states by subscribing a new server push subscription first and then
-// unsubscribing the old one. Flows already delivered on the old subscription
-// remain queued for [FlowPushSubscription.Next] and are never dropped.
+// preferred states without dropping or leaking leased Flows. The replacement
+// subscription opens with zero initial credits and receives all subsequent
+// [FlowPushSubscription.GrantCredits] calls, while the previous subscription
+// stays open until its remaining credits are consumed and only then
+// unsubscribes. Until those remaining credits are consumed, up to that many
+// Flows may still arrive under the previous preference (preferences are
+// advisory, and draining prevents leaking leased Flows).
 //
 // When the subscription was opened with WorkerPool, pass nil for
 // preferPartitions (the pool manages partition assignments and automatically
@@ -224,6 +250,9 @@ func (s *FlowPushSubscription) ID() uint64 {
 //		return err
 //	}
 func (s *FlowPushSubscription) UpdatePreferences(ctx context.Context, preferPartitions, preferStates []string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	s.mu.Lock()
 	pool := s.poolKeeper
 	s.mu.Unlock()
@@ -231,72 +260,23 @@ func (s *FlowPushSubscription) UpdatePreferences(ctx context.Context, preferPart
 		if len(preferPartitions) > 0 {
 			return errors.New("flow push UpdatePreferences cannot set preferPartitions while WorkerPool is active")
 		}
+		if err := validateClaimPreferenceWithStates(pool.preferredPartitions(len(preferStates)), preferStates, s.baseClaim.preferWindowMS, s.filterSt, nil); err != nil {
+			return err
+		}
+		s.switchMu.Lock()
+		defer s.switchMu.Unlock()
 		preferPartitions = pool.preferredPartitions(len(preferStates))
+		if err := validateClaimPreferenceWithStates(preferPartitions, preferStates, s.baseClaim.preferWindowMS, s.filterSt, nil); err != nil {
+			return err
+		}
+		return s.rotateLocked(ctx, preferPartitions, preferStates)
 	}
 	if err := validateClaimPreferenceWithStates(preferPartitions, preferStates, s.baseClaim.preferWindowMS, s.filterSt, nil); err != nil {
 		return err
 	}
-	return s.rotate(ctx, preferPartitions, preferStates)
-}
-
-func (s *FlowPushSubscription) rotate(ctx context.Context, preferPartitions, preferStates []string) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	s.rotateMu.Lock()
-	defer s.rotateMu.Unlock()
-
-	s.mu.Lock()
-	if s.ended {
-		err := s.err
-		s.mu.Unlock()
-		return err
-	}
-	if slices.Equal(preferPartitions, s.currentPreferPartitions) && slices.Equal(preferStates, s.currentPreferStates) {
-		s.mu.Unlock()
-		return nil
-	}
-	oldID := s.id
-	credits := s.outstandingCredits
-	if credits < 0 {
-		credits = 0
-	}
-	if credits > nativeFlowPushMaxCredits {
-		credits = nativeFlowPushMaxCredits
-	}
-	claim := s.baseClaim
-	claim.preferPartitions = append([]string(nil), preferPartitions...)
-	claim.preferStates = append([]string(nil), preferStates...)
-	s.mu.Unlock()
-
-	// Subscribe the new subscription FIRST so there is no gap and failure
-	// leaves the existing subscription untouched.
-	newID, err := s.exec.subscribeReplacementOnPushConnection(ctx, s, claim, uint32(credits))
-	if err != nil {
-		return err
-	}
-
-	s.mu.Lock()
-	if s.ended {
-		s.mu.Unlock()
-		unsubCtx, cancel := context.WithTimeout(context.Background(), pushRotateTimeout)
-		defer cancel()
-		_, _ = s.exec.requestOnPushConnection(unsubCtx, nativeOpFlowPushUnsubscribe, s.laneID, nativeFlowPushUnsubscribeBody(newID), s.conn)
-		s.exec.push.remove(newID)
-		return ErrFlowPushClosed
-	}
-	s.id = newID
-	s.currentPreferPartitions = claim.preferPartitions
-	s.currentPreferStates = claim.preferStates
-	s.mu.Unlock()
-
-	// Unsubscribe the old subscription AFTER the new one is active. Keep oldID
-	// registered until UNSUBSCRIBE completes so in-flight frames are delivered.
-	unsubCtx, cancel := context.WithTimeout(context.Background(), pushRotateTimeout)
-	defer cancel()
-	_, _ = s.exec.requestOnPushConnection(unsubCtx, nativeOpFlowPushUnsubscribe, s.laneID, nativeFlowPushUnsubscribeBody(oldID), s.conn)
-	s.exec.push.remove(oldID)
-	return nil
+	s.switchMu.Lock()
+	defer s.switchMu.Unlock()
+	return s.rotateLocked(ctx, preferPartitions, preferStates)
 }
 
 // Next returns the next batch of jobs, and waits until there is one or ctx is
@@ -375,20 +355,7 @@ func (s *FlowPushSubscription) GrantCredits(ctx context.Context, credits int) er
 	if credits == 0 {
 		return nil
 	}
-	s.mu.Lock()
-	if s.ended {
-		err := s.err
-		s.mu.Unlock()
-		return err
-	}
-	activeID := s.id
-	if s.outstandingCredits <= nativeFlowPushMaxCredits-credits {
-		s.outstandingCredits += credits
-	} else {
-		s.outstandingCredits = nativeFlowPushMaxCredits
-	}
-	s.mu.Unlock()
-	return s.exec.sendNoReply(ctx, nativeOpFlowPushCredit, s.laneID, nativeFlowPushCreditBody(activeID, uint32(credits)), s.conn)
+	return s.grantCredits(ctx, credits)
 }
 
 // Close ends the subscription. Jobs you already have stay yours until their
@@ -406,6 +373,9 @@ func (s *FlowPushSubscription) GrantCredits(ctx context.Context, credits int) er
 //	}
 //	defer subscription.Close(context.Background()) // ctx may be cancelled by then
 func (s *FlowPushSubscription) Close(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	s.mu.Lock()
 	pool := s.poolKeeper
 	s.mu.Unlock()
@@ -413,13 +383,10 @@ func (s *FlowPushSubscription) Close(ctx context.Context) error {
 		pool.stopLoop()
 	}
 
-	s.rotateMu.Lock()
 	s.mu.Lock()
 	keeper := s.loginKeeper
-	activeID := s.id
 	if s.ended {
 		s.mu.Unlock()
-		s.rotateMu.Unlock()
 		if keeper != nil && !keeper.isTriggered() {
 			keeper.stop()
 		}
@@ -428,148 +395,45 @@ func (s *FlowPushSubscription) Close(ctx context.Context) error {
 		}
 		return nil
 	}
+	s.ended = true
+	s.err = ErrFlowPushClosed
+	close(s.done)
+	s.notifySlotWaitersLocked()
+	bgCancel := s.bgCancel
+	activeToUnsub, drainingToUnsub := s.collectUnsubscribeTargetsLocked()
 	s.mu.Unlock()
 
-	s.end(ErrFlowPushClosed)
+	if bgCancel != nil {
+		bgCancel()
+	}
 	if keeper != nil && !keeper.isTriggered() {
 		keeper.stop()
 	}
-	s.exec.push.removeSubscription(s)
-	_, err := s.exec.requestOnPushConnection(ctx, nativeOpFlowPushUnsubscribe, s.laneID, nativeFlowPushUnsubscribeBody(activeID), s.conn)
-	s.rotateMu.Unlock()
 
+	var closeErr error
+	if activeToUnsub != nil {
+		if s.unsubscribeFn != nil {
+			closeErr = s.unsubscribeFn(ctx, activeToUnsub.id)
+		} else {
+			_, closeErr = s.exec.requestOnPushConnection(ctx, nativeOpFlowPushUnsubscribe, s.laneID, nativeFlowPushUnsubscribeBody(activeToUnsub.id), s.conn)
+		}
+		if s.exec != nil {
+			s.exec.push.remove(activeToUnsub.id)
+		}
+	}
+	for _, old := range drainingToUnsub {
+		s.unsubscribeSubSync(old)
+	}
+	s.waitBackgroundTasks(ctx)
+	if s.exec != nil {
+		s.exec.push.removeSubscription(s)
+	}
 	if pool != nil {
 		pool.leaveBestEffort()
 	}
-	if isNativeReconnectableTransportError(err) {
+	if isNativeReconnectableTransportError(closeErr) {
 		// The subscription ended with its connection.
 		return nil
 	}
-	return err
-}
-
-func (s *FlowPushSubscription) attachPoolKeeper(pool *workerPoolKeeper) {
-	if pool == nil {
-		return
-	}
-	s.mu.Lock()
-	ended := s.ended
-	if !ended {
-		s.poolKeeper = pool
-	}
-	s.mu.Unlock()
-	if ended {
-		pool.stopAndLeave()
-		return
-	}
-	pool.setOnChange(func(assigned []string) {
-		s.mu.Lock()
-		if s.ended {
-			s.mu.Unlock()
-			return
-		}
-		states := append([]string(nil), s.currentPreferStates...)
-		s.mu.Unlock()
-		effective := capAssignedPartitions(assigned, len(states))
-		rotCtx, cancel := context.WithTimeout(context.Background(), pushRotateTimeout)
-		defer cancel()
-		_ = s.rotate(rotCtx, effective, states)
-	})
-}
-
-func (s *FlowPushSubscription) attachLoginKeeper(keeper *workerLoginKeeper) {
-	if keeper == nil {
-		return
-	}
-	s.mu.Lock()
-	ended := s.ended
-	if !ended {
-		s.loginKeeper = keeper
-	}
-	s.mu.Unlock()
-	if ended {
-		keeper.stop()
-		return
-	}
-	keeper.start()
-}
-
-func (s *FlowPushSubscription) drainForLoginExpiry() {
-	s.mu.Lock()
-	if s.ended {
-		s.mu.Unlock()
-		return
-	}
-	s.ended = true
-	s.err = ErrFlowPushClosed
-	activeID := s.id
-	pool := s.poolKeeper
-	close(s.done)
-	s.mu.Unlock()
-	if pool != nil {
-		pool.stopAsync()
-	}
-	s.exec.push.removeSubscription(s)
-	unsubCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	_, _ = s.exec.requestOnPushConnection(unsubCtx, nativeOpFlowPushUnsubscribe, s.laneID, nativeFlowPushUnsubscribeBody(activeID), s.conn)
-	if pool != nil {
-		pool.leaveBestEffort()
-	}
-}
-
-func (s *FlowPushSubscription) deliver(jobs []ClaimedItem) error {
-	if len(jobs) > s.maxBatch {
-		return fmt.Errorf("FLOW.PUSH.BATCH carried %d jobs, max batch is %d", len(jobs), s.maxBatch)
-	}
-	if _, err := claimedItemsFromNative(jobs, nil); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	if s.ended {
-		s.mu.Unlock()
-		return nil
-	}
-	if len(jobs) >= s.outstandingCredits {
-		s.outstandingCredits = 0
-	} else {
-		s.outstandingCredits -= len(jobs)
-	}
-	s.batches = append(s.batches, jobs)
-	s.mu.Unlock()
-	s.signal()
-	return nil
-}
-
-func (s *FlowPushSubscription) endFromServer(id uint64, err error) {
-	s.mu.Lock()
-	isActive := s.id == id
-	s.mu.Unlock()
-	if !isActive {
-		return
-	}
-	s.end(err)
-}
-
-func (s *FlowPushSubscription) end(err error) {
-	s.mu.Lock()
-	if s.ended {
-		s.mu.Unlock()
-		return
-	}
-	s.ended = true
-	s.err = err
-	keeper := s.loginKeeper
-	pool := s.poolKeeper
-	close(s.done)
-	s.mu.Unlock()
-	keeper.stopAsync()
-	pool.stopAsync()
-}
-
-func (s *FlowPushSubscription) signal() {
-	select {
-	case s.ready <- struct{}{}:
-	default:
-	}
+	return closeErr
 }

@@ -77,9 +77,13 @@ can finish in that time.
   `BlockMS`, `States`, `Payload` or `Values` the subscription is refused.
 - With `ferricstore2` `v0.2.18` or newer, set `WorkerPool` on
   `PushSubscriptionOptions` or call `FlowPushSubscription.UpdatePreferences` to
-  update preferred partitions or states live: the SDK subscribes the new server
-  subscription before unsubscribing the old one so already-delivered Flows are
-  never dropped.
+  update preferred partitions or states live: the SDK opens a replacement server
+  subscription with `0` initial credits, routes subsequent `GrantCredits` to it,
+  and drains the previous subscription's remaining credits before unsubscribing
+  it so leased Flows are never dropped or leaked. Until the previous
+  subscription's remaining credits are consumed, up to that many Flows may still
+  arrive under the previous preference (preferences are advisory, and draining
+  prevents leaking leased Flows).
 
 ## When it ends
 
