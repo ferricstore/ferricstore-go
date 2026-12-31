@@ -4,107 +4,15 @@ package ferricstore
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
-
-func seedPartitionedFlows(t *testing.T, ctx context.Context, client *Client, flowType string, partitions []string, count int) {
-	t.Helper()
-	const batchSize = 500
-	for start := 0; start < count; start += batchSize {
-		end := min(count, start+batchSize)
-		items := make([]CreateItem, 0, end-start)
-		for i := start; i < end; i++ {
-			items = append(items, CreateItem{
-				ID:           fmt.Sprintf("%s-%d", flowType, i),
-				PartitionKey: partitions[i%len(partitions)],
-			})
-		}
-		if _, err := client.CreateMany(ctx, CreateManyOptions{
-			Type:  flowType,
-			State: "queued",
-			Items: items,
-		}); err != nil {
-			t.Fatalf("seed CreateMany [%d:%d]: %v", start, end, err)
-		}
-	}
-}
-
-func totalFlowStateCount(ctx context.Context, client *Client, flowType string, partitions []string, field string) (int64, error) {
-	var total int64
-	for _, partition := range partitions {
-		info, err := client.Info(ctx, flowType, partition, nil, nil)
-		if err != nil {
-			return 0, err
-		}
-		total += asInt64(info[field])
-	}
-	return total, nil
-}
-
-func watchMaxRunningFlows(ctx context.Context, client *Client, flowType string, partitions []string) (stop func() int64) {
-	var maxRunning atomic.Int64
-	watchCtx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(20 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			if running, err := totalFlowStateCount(watchCtx, client, flowType, partitions, "running"); err == nil {
-				for {
-					prev := maxRunning.Load()
-					if running <= prev || maxRunning.CompareAndSwap(prev, running) {
-						break
-					}
-				}
-			}
-			select {
-			case <-watchCtx.Done():
-				return
-			case <-ticker.C:
-			}
-		}
-	}()
-	return func() int64 {
-		cancel()
-		<-done
-		return maxRunning.Load()
-	}
-}
-
-func drainPushSubscriptionWithoutGranting(
-	t *testing.T,
-	ctx context.Context,
-	sub *FlowPushSubscription,
-	completer *Client,
-	quiet time.Duration,
-) int {
-	t.Helper()
-	drained := 0
-	for {
-		waitCtx, cancel := context.WithTimeout(ctx, quiet)
-		batch, err := sub.Next(waitCtx)
-		cancel()
-		if err != nil {
-			return drained
-		}
-		for _, job := range batch {
-			if _, err := completer.Complete(ctx, CompleteOptions{
-				ID:           job.ID,
-				LeaseToken:   job.LeaseToken,
-				FencingToken: job.FencingToken,
-				PartitionKey: job.PartitionKey,
-			}); err != nil {
-				t.Fatalf("complete drained job %s: %v", job.ID, err)
-			}
-			drained++
-		}
-	}
-}
 
 func TestIntegrationPushSwitchRapidNoLeaseLeak(t *testing.T) {
 	if integrationUsesHTTP() {
@@ -623,4 +531,317 @@ func TestIntegrationPushWorkerPoolNoLeaseLeakAndThreeWorkersShare(t *testing.T) 
 			t.Fatalf("finalRunning = (%d, %v), want 0", finalRunning, err)
 		}
 	})
+}
+
+func TestIntegrationPushPoolSwitchRefusedRetriesOncePerHeartbeat(t *testing.T) {
+	if integrationUsesHTTP() {
+		t.Skip("push subscriptions require the native protocol")
+	}
+	ctx, cancel := integrationContext(t)
+	defer cancel()
+
+	handler := &captureWarnHandler{}
+	prevLogger := slog.Default()
+	slog.SetDefault(slog.New(handler))
+	defer slog.SetDefault(prevLogger)
+
+	subClient := integrationDirectClient(JSONCodec{})
+	defer func() { _ = subClient.Close() }()
+	peerClient := integrationDirectClient(JSONCodec{})
+	defer func() { _ = peerClient.Close() }()
+
+	runID := integrationSuffix("push-refused")
+	flowType := "go-push-refused-" + runID
+	poolName := "go-push-refused-pool-" + runID
+	partitions := []string{"p-0", "p-1", "p-2", "p-3"}
+
+	baseOpt := PushSubscriptionOptions{
+		Claim: ClaimDueOptions{
+			Type:         flowType,
+			Worker:       "refused-w",
+			PartitionKey: "ANY",
+			LeaseMS:      30_000,
+		},
+		InitialCredits: 1,
+		MaxBatch:       1,
+		WorkerPool: &WorkerPoolOptions{
+			Pool:          poolName,
+			PartitionKeys: partitions,
+			TTLMS:         1_000, // heartbeat every 333ms
+			Worker:        "refused-main",
+		},
+	}
+	sub, err := subClient.OpenPushSubscription(ctx, baseOpt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sub.Close(context.Background()) }()
+	initialID := sub.ID()
+
+	// Fill all remaining 63 subscription slots on the same connection (server cap = 64).
+	auxOpt := PushSubscriptionOptions{
+		Claim:          baseOpt.Claim,
+		InitialCredits: 0,
+		MaxBatch:       1,
+	}
+	aux := make([]*FlowPushSubscription, 0, 63)
+	defer func() {
+		for _, a := range aux {
+			if a != nil {
+				_ = a.Close(context.Background())
+			}
+		}
+	}()
+	for i := range 63 {
+		a, err := subClient.OpenPushSubscription(ctx, auxOpt)
+		if err != nil {
+			t.Fatalf("open auxiliary push subscription %d/63: %v", i+1, err)
+		}
+		aux = append(aux, a)
+	}
+
+	// Add a peer worker (with matching 1000ms TTL so server settling finishes
+	// within ~500ms even on a freshly started node) so assigned partitions change
+	// while all 64 slots are occupied.
+	peerPool, err := startWorkerPoolKeeper(ctx, peerClient, "refused-peer", WorkerPoolOptions{
+		Pool:          poolName,
+		PartitionKeys: partitions,
+		TTLMS:         1_000,
+		Worker:        "refused-peer",
+	}, nil, nil)
+	if err != nil {
+		t.Fatalf("start peer worker pool keeper: %v", err)
+	}
+	defer peerPool.stopAndLeave()
+
+	// Wait until the first warning arrives (once the brief startup settling window
+	// clears), then wait across 4+ additional heartbeats (~1.5s) while all 64 slots
+	// remain full to confirm bounded retries and strictly 1 warning per failure streak.
+	warnDeadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(warnDeadline) {
+		if n, _ := handler.countForPool(poolName); n >= 1 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	if sub.ID() != initialID {
+		t.Fatalf("subscription switched from %d to %d while all 64 slots were full", initialID, sub.ID())
+	}
+	warnsWhileFull, recs := handler.countForPool(poolName)
+	if warnsWhileFull != 1 {
+		t.Fatalf("warning count while refused across ~5 heartbeats = %d (%+v), want exactly 1", warnsWhileFull, recs)
+	}
+	if reason := recs[0].attrs["reason"]; reason == "" {
+		t.Fatalf("warning log missing fixed reason attribute: %+v", recs[0])
+	}
+
+	// Free 1 slot: the next periodic heartbeat MUST retry and switch cleanly!
+	if err := aux[0].Close(ctx); err != nil {
+		t.Fatalf("close aux[0]: %v", err)
+	}
+	aux[0] = nil
+
+	deadline := time.Now().Add(2500 * time.Millisecond)
+	for time.Now().Before(deadline) && sub.ID() == initialID {
+		time.Sleep(50 * time.Millisecond)
+	}
+	switchedID := sub.ID()
+	if switchedID == initialID {
+		t.Fatalf("subscription stayed stuck on %d after freeing slot across >5 heartbeats", initialID)
+	}
+	// Monotonic IDs 1..64 were the initial + 63 aux subs; every refused switch
+	// attempt consumes 1 ID, so switchedID-65 bounds total tries during refusal.
+	refusedTries := switchedID - 65
+	if refusedTries < 2 || refusedTries > 15 {
+		t.Fatalf("unexpected refused switch attempt count %d (switchedID=%d), want bounded ~1 per 333ms heartbeat", refusedTries, switchedID)
+	}
+
+	// Sub 1 still holds its 1 unconsumed credit in draining, so all 64 slots are
+	// already occupied again (1 draining + 1 active + 62 aux). Leaving the peer
+	// triggers a second rebalance while full: warning flag must have reset after success.
+	peerPool.stopAndLeave()
+
+	secondWarnDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(secondWarnDeadline) {
+		if n, _ := handler.countForPool(poolName); n >= 2 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	time.Sleep(1100 * time.Millisecond)
+	warnsAfterSecond, recs2 := handler.countForPool(poolName)
+	if warnsAfterSecond != 2 {
+		t.Fatalf("warning count after second refusal streak = %d (%+v), want 2", warnsAfterSecond, recs2)
+	}
+	if err := aux[1].Close(ctx); err != nil {
+		t.Fatalf("close aux[1]: %v", err)
+	}
+	aux[1] = nil
+	deadline = time.Now().Add(2500 * time.Millisecond)
+	for time.Now().Before(deadline) && sub.ID() == switchedID {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if sub.ID() == switchedID {
+		t.Fatalf("subscription stayed stuck on %d after second slot release", switchedID)
+	}
+	t.Logf("refused pool switch: initial=%d switched1=%d switched2=%d warns=%d reason=%s",
+		initialID, switchedID, sub.ID(), warnsAfterSecond, recs[0].attrs["reason"])
+}
+
+func TestIntegrationPushSwitchTimeoutCleansUpSlot(t *testing.T) {
+	if integrationUsesHTTP() {
+		t.Skip("push subscriptions require the native protocol")
+	}
+	addr, pid, stopServer := startEphemeralFerricStoreForPushTest(t)
+	defer stopServer()
+
+	ctx, cancel := integrationContext(t)
+	defer cancel()
+
+	client := NewClient(addr, WithNativeOptions(
+		WithNativeHeartbeat(0, 0),
+		WithNativeReconnect(0),
+	))
+	defer func() { _ = client.Close() }()
+	workClient := NewClient(addr)
+	defer func() { _ = workClient.Close() }()
+
+	flowType := "go-push-timeout-" + integrationSuffix("sigstop")
+	sub, err := client.OpenPushSubscription(ctx, PushSubscriptionOptions{
+		Claim: ClaimDueOptions{
+			Type:             flowType,
+			Worker:           "timeout-w",
+			PartitionKey:     "ANY",
+			PreferPartitions: []string{"p-0"},
+			LeaseMS:          30_000,
+		},
+		InitialCredits: 1,
+		MaxBatch:       1,
+	})
+	if err != nil {
+		t.Fatalf("OpenPushSubscription: %v", err)
+	}
+	defer func() { _ = sub.Close(context.Background()) }()
+
+	// Consume the 1 initial credit so baseline switch unsubscribes sub1 cleanly
+	// without leaving a draining subscription occupying an extra server slot.
+	if _, err := workClient.Create(ctx, CreateOptions{
+		ID: flowType + "-pre", Type: flowType, State: "queued", PartitionKey: "p-0",
+	}); err != nil {
+		t.Fatalf("seed pre-pause Flow: %v", err)
+	}
+	preBatch, err := sub.Next(ctx)
+	if err != nil || len(preBatch) != 1 {
+		t.Fatalf("pre-pause Next = (%+v, %v), want 1 job", preBatch, err)
+	}
+	if _, err := workClient.Complete(ctx, CompleteOptions{
+		ID: preBatch[0].ID, LeaseToken: preBatch[0].LeaseToken, FencingToken: preBatch[0].FencingToken, PartitionKey: preBatch[0].PartitionKey,
+	}); err != nil {
+		t.Fatalf("complete pre-pause job: %v", err)
+	}
+
+	// Baseline switch before pause succeeds.
+	if err := sub.UpdatePreferences(ctx, []string{"p-1"}, nil); err != nil {
+		t.Fatalf("baseline UpdatePreferences before SIGSTOP: %v", err)
+	}
+	beforeID := sub.ID()
+
+	// Pause the isolated child server, force a replacement SUBSCRIBE timeout, then resume!
+	if err := syscall.Kill(pid, syscall.SIGSTOP); err != nil {
+		t.Fatalf("SIGSTOP child %d: %v", pid, err)
+	}
+	resumed := false
+	defer func() {
+		if !resumed {
+			_ = syscall.Kill(pid, syscall.SIGCONT)
+		}
+	}()
+
+	shortCtx, shortCancel := context.WithTimeout(ctx, 400*time.Millisecond)
+	timeoutErr := sub.UpdatePreferences(shortCtx, []string{"p-2"}, nil)
+	shortCancel()
+
+	if err := syscall.Kill(pid, syscall.SIGCONT); err != nil {
+		t.Fatalf("SIGCONT child %d: %v", pid, err)
+	}
+	resumed = true
+
+	if !errors.Is(timeoutErr, context.DeadlineExceeded) {
+		t.Fatalf("UpdatePreferences while server SIGSTOP'd = %v, want context.DeadlineExceeded", timeoutErr)
+	}
+	if sub.ID() != beforeID {
+		t.Fatalf("sub.ID() changed to %d after timed-out switch, want %d", sub.ID(), beforeID)
+	}
+
+	// Let server process queued late SUBSCRIBE + best-effort UNSUBSCRIBE.
+	time.Sleep(500 * time.Millisecond)
+
+	// Connection must remain healthy: next 3 switches MUST succeed with monotonic IDs!
+	prevID := beforeID
+	for _, part := range []string{"p-2", "p-3", "p-0"} {
+		rotCtx, rotCancel := context.WithTimeout(ctx, 2*time.Second)
+		err := sub.UpdatePreferences(rotCtx, []string{part}, nil)
+		rotCancel()
+		if err != nil {
+			t.Fatalf("post-timeout UpdatePreferences(%q) failed: %v", part, err)
+		}
+		if sub.ID() <= prevID {
+			t.Fatalf("sub.ID() = %d not strictly greater than previous %d", sub.ID(), prevID)
+		}
+		prevID = sub.ID()
+	}
+
+	// Confirm the active subscription still delivers jobs after the timeout recovery.
+	if err := sub.GrantCredits(ctx, 1); err != nil {
+		t.Fatalf("post-timeout GrantCredits: %v", err)
+	}
+	if _, err := workClient.Create(ctx, CreateOptions{
+		ID: flowType + "-post", Type: flowType, State: "queued", PartitionKey: "p-0",
+	}); err != nil {
+		t.Fatalf("seed post-timeout Flow: %v", err)
+	}
+	postBatch, err := sub.Next(ctx)
+	if err != nil || len(postBatch) != 1 {
+		t.Fatalf("post-timeout Next = (%+v, %v), want 1 job", postBatch, err)
+	}
+	if _, err := workClient.Complete(ctx, CompleteOptions{
+		ID: postBatch[0].ID, LeaseToken: postBatch[0].LeaseToken, FencingToken: postBatch[0].FencingToken, PartitionKey: postBatch[0].PartitionKey,
+	}); err != nil {
+		t.Fatalf("complete post-timeout job: %v", err)
+	}
+
+	// Verify 0 leaked subscription slots on the server: 63 auxiliary 0-credit subscriptions
+	// MUST open cleanly on the exact same connection (1 active + 63 auxiliary = 64 cap),
+	// and a 64th auxiliary subscription MUST be refused.
+	auxOpt := PushSubscriptionOptions{
+		Claim: ClaimDueOptions{
+			Type:         flowType,
+			Worker:       "timeout-aux",
+			PartitionKey: "ANY",
+			LeaseMS:      30_000,
+		},
+		InitialCredits: 0,
+		MaxBatch:       1,
+	}
+	aux := make([]*FlowPushSubscription, 0, 63)
+	defer func() {
+		for _, a := range aux {
+			if a != nil {
+				_ = a.Close(context.Background())
+			}
+		}
+	}()
+	for i := range 63 {
+		a, err := client.OpenPushSubscription(ctx, auxOpt)
+		if err != nil {
+			t.Fatalf("open auxiliary push subscription %d/63 after timeout (leaked slot?): %v", i+1, err)
+		}
+		aux = append(aux, a)
+	}
+	if extra, err := client.OpenPushSubscription(ctx, auxOpt); err == nil {
+		_ = extra.Close(context.Background())
+		t.Fatal("expected 65th push subscription on the same connection to be refused")
+	}
+	t.Logf("timeout cleanup verified: beforeID=%d finalID=%d auxOpened=%d", beforeID, prevID, len(aux))
 }

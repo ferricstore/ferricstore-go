@@ -90,6 +90,32 @@ func (e *NativeExecutor) cancelPendingDataRequest(requestID uint64, conn net.Con
 	}
 }
 
+// abandonPendingDataRequest detaches a canceled caller from an in-flight
+// non-blocking push control request without closing conn, so active push
+// subscriptions survive and best-effort cleanup UNSUBSCRIBE can be sent.
+func (e *NativeExecutor) abandonPendingDataRequest(requestID uint64, conn net.Conn) {
+	e.mu.Lock()
+	request := e.pending[requestID]
+	if request == nil {
+		e.mu.Unlock()
+		return
+	}
+	request.abandoned = true
+	if e.conn != conn {
+		delete(e.pending, requestID)
+		e.mu.Unlock()
+		releaseNativePending(request)
+		return
+	}
+	var drained map[uint64]*nativePendingRequest
+	if e.goAway && !e.hasLivePendingLocked() {
+		drained = e.takePendingLocked()
+		_ = e.closeConnLocked()
+	}
+	e.mu.Unlock()
+	failNativePending(drained, errNativeConnectionUnavailable)
+}
+
 var errNativeGoAwayDrainTimeout = errors.New("ferricstore native GOAWAY drain timed out")
 
 type nativeQueuedEvent struct {

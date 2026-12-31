@@ -24,7 +24,10 @@ func main() {
 	client := ferricstore.NewClient("127.0.0.1:6388")
 	defer func() { _ = client.Close() }()
 
-	for _, id := range []string{"queries-order-1", "queries-order-2"} {
+	for i, id := range []string{"queries-order-1", "queries-order-2"} {
+		if i > 0 {
+			time.Sleep(5 * time.Millisecond) // keep updated_at_ms distinct
+		}
 		_, err := client.Create(ctx, ferricstore.CreateOptions{
 			ID: id, Type: "queries-order", State: "charge", PartitionKey: "queries-tenant",
 			Attributes: map[string]any{"region": "eu"}, Idempotent: ferricstore.Bool(true),

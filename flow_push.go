@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net"
 	"sync"
@@ -80,14 +81,16 @@ type PushSubscriptionOptions struct {
 // due, already claimed for you. It lives on one connection and ends with it.
 // Make one with [Client.OpenPushSubscription].
 type FlowPushSubscription struct {
-	exec        *NativeExecutor
-	conn        net.Conn
-	laneID      uint32
-	layout      nativeCompactClaimLayout
-	maxBatch    int
-	baseClaim   nativeFlowClaimDuePayload
-	filterSt    string
-	maxDraining int
+	exec              *NativeExecutor
+	conn              net.Conn
+	laneID            uint32
+	layout            nativeCompactClaimLayout
+	maxBatch          int
+	baseClaim         nativeFlowClaimDuePayload
+	filterSt          string
+	maxDraining       int
+	logger            *slog.Logger
+	poolRotateTimeout time.Duration
 
 	// Internal hooks for deterministic unit testing of interleavings.
 	sendGrantFn   func(context.Context, uint64, uint32) error
@@ -115,6 +118,7 @@ type FlowPushSubscription struct {
 	poolAssigned            []string
 	poolUpdatePending       bool
 	poolUpdateRunning       bool
+	poolSwitchFailureLogged bool
 
 	bgCtx    context.Context
 	bgCancel context.CancelFunc

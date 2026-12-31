@@ -3,6 +3,7 @@ package ferricstore
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"time"
 )
@@ -57,8 +58,9 @@ func (s *FlowPushSubscription) attachPoolKeeper(pool *workerPoolKeeper) {
 	s.enqueuePoolAssigned(pool.assignedSnapshot())
 }
 
-// enqueuePoolAssigned coalesces pool partition updates onto a single background
-// worker goroutine so the heartbeat loop never stalls waiting on draining slots.
+// enqueuePoolAssigned reconciles adopted pool partitions against the push
+// subscription's actually applied partitions on a single background goroutine
+// so the heartbeat loop never stalls waiting on draining slots.
 func (s *FlowPushSubscription) enqueuePoolAssigned(assigned []string) {
 	s.mu.Lock()
 	if s.ended {
@@ -66,15 +68,46 @@ func (s *FlowPushSubscription) enqueuePoolAssigned(assigned []string) {
 		return
 	}
 	s.poolAssigned = append([]string(nil), assigned...)
-	s.poolUpdatePending = true
 	if s.poolUpdateRunning {
+		s.poolUpdatePending = true
 		s.mu.Unlock()
 		return
 	}
+	effective := capAssignedPartitions(s.poolAssigned, len(s.currentPreferStates))
+	if slices.Equal(effective, s.currentPreferPartitions) {
+		s.poolSwitchFailureLogged = false
+		s.mu.Unlock()
+		return
+	}
+	s.poolUpdatePending = true
 	s.poolUpdateRunning = true
 	s.bgWG.Add(1)
 	s.mu.Unlock()
 	go s.runPoolUpdates()
+}
+
+func (s *FlowPushSubscription) poolSwitchTimeout() time.Duration {
+	if s.poolRotateTimeout > 0 {
+		return s.poolRotateTimeout
+	}
+	return pushRotateTimeout
+}
+
+func (s *FlowPushSubscription) poolLoggerLocked() *slog.Logger {
+	if s.logger != nil {
+		return s.logger
+	}
+	if s.poolKeeper != nil {
+		return s.poolKeeper.logger
+	}
+	return nil
+}
+
+func (s *FlowPushSubscription) poolIdentityLocked() (poolName, workerName string) {
+	if s.poolKeeper != nil {
+		return s.poolKeeper.pool, s.poolKeeper.worker
+	}
+	return "", ""
 }
 
 func (s *FlowPushSubscription) runPoolUpdates() {
@@ -86,34 +119,92 @@ func (s *FlowPushSubscription) runPoolUpdates() {
 			s.mu.Unlock()
 			return
 		}
-		waitCtx := s.bgCtx
-		if waitCtx == nil {
-			waitCtx = context.Background()
-		}
-		if err := s.waitForSwitchSlotLocked(waitCtx); err != nil {
-			s.mu.Lock()
+		effective := capAssignedPartitions(s.poolAssigned, len(s.currentPreferStates))
+		if slices.Equal(effective, s.currentPreferPartitions) {
+			s.poolSwitchFailureLogged = false
+			s.poolUpdatePending = false
 			s.poolUpdateRunning = false
 			s.mu.Unlock()
 			return
 		}
+		waitParent := s.bgCtx
+		if waitParent == nil {
+			waitParent = context.Background()
+		}
+		attemptCtx, cancel := context.WithTimeout(waitParent, s.poolSwitchTimeout())
+		if err := s.waitForSwitchSlotLocked(attemptCtx); err != nil {
+			cancel()
+			s.handlePoolSwitchFailure(err)
+			return
+		}
 		s.poolUpdatePending = false
 		assigned := append([]string(nil), s.poolAssigned...)
+		effective = capAssignedPartitions(assigned, len(s.currentPreferStates))
+		if slices.Equal(effective, s.currentPreferPartitions) {
+			s.poolSwitchFailureLogged = false
+			s.poolUpdateRunning = false
+			s.mu.Unlock()
+			cancel()
+			return
+		}
 		s.mu.Unlock()
 
-		rotCtx, cancel := context.WithTimeout(context.Background(), pushRotateTimeout)
-		err := s.rotatePoolAssigned(rotCtx, assigned)
+		err := s.rotatePoolAssigned(attemptCtx, assigned)
 		cancel()
-		if errors.Is(err, context.DeadlineExceeded) {
-			s.mu.Lock()
-			if !s.ended && !s.poolUpdatePending {
-				effective := capAssignedPartitions(s.poolAssigned, len(s.currentPreferStates))
-				if !slices.Equal(effective, s.currentPreferPartitions) {
-					s.poolUpdatePending = true
-				}
-			}
-			s.mu.Unlock()
+		if err != nil {
+			s.handlePoolSwitchFailure(err)
+			return
 		}
+		s.mu.Lock()
+		s.poolSwitchFailureLogged = false
+		s.mu.Unlock()
 	}
+}
+
+func (s *FlowPushSubscription) handlePoolSwitchFailure(err error) {
+	s.mu.Lock()
+	s.poolUpdatePending = false
+	s.poolUpdateRunning = false
+	ended := s.ended || (s.bgCtx != nil && s.bgCtx.Err() != nil)
+	var shouldLog bool
+	var logger *slog.Logger
+	var poolName, workerName string
+	if !ended && !s.poolSwitchFailureLogged {
+		s.poolSwitchFailureLogged = true
+		shouldLog = true
+		logger = s.poolLoggerLocked()
+		poolName, workerName = s.poolIdentityLocked()
+	}
+	s.mu.Unlock()
+	if shouldLog {
+		workerLogger(logger).Warn(
+			"ferricstore: push subscription pool preference switch failed; keeping active subscription until next heartbeat",
+			"pool", poolName,
+			"worker", workerName,
+			"reason", pushSwitchErrorReason(err),
+		)
+	}
+}
+
+// pushSwitchErrorReason maps a push switch error to a fixed label so raw
+// transport or client errors (which CodeQL traces from client credentials)
+// are never written directly to logs.
+func pushSwitchErrorReason(err error) string {
+	if err == nil {
+		return "none"
+	}
+	if errors.Is(err, ErrFlowPushConnectionLost) {
+		return "connection_lost"
+	}
+	if errors.Is(err, ErrFlowPushClosed) {
+		return "closed"
+	}
+	if errors.Is(err, ErrFlowPushUnsupported) ||
+		errors.Is(err, ErrClaimPreferenceUnsupported) ||
+		errors.Is(err, ErrClaimStatePreferenceUnsupported) {
+		return "unsupported"
+	}
+	return workerHeartbeatErrorReason(err)
 }
 
 func (s *FlowPushSubscription) rotatePoolAssigned(ctx context.Context, assigned []string) error {

@@ -155,6 +155,7 @@ func (s *FlowPushSubscription) rotateLocked(ctx context.Context, preferPartition
 	s.id = newSub.id
 	s.currentPreferPartitions = claim.preferPartitions
 	s.currentPreferStates = claim.preferStates
+	s.poolSwitchFailureLogged = false
 	if old != nil && !old.closedByServer && !old.unsubscribing {
 		if old.inFlightGrants == 0 && old.credits <= 0 {
 			old.unsubscribing = true
