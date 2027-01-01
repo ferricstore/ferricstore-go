@@ -103,7 +103,7 @@ partition and lease in ten minutes.
 
 ## Server
 
-Go SDK 0.23.0 targets `ferricstore2` v0.2.18, the Rust workflow server. It ships
+Go SDK 0.24.0 targets `ferricstore2` v0.2.18, the Rust workflow server. It ships
 as one binary with Flows, durable steps, children, signals, schedules,
 governance, FQL queries, forks, release/drain, preferred partitions and states,
 worker heartbeats and pools, S3 Flow archiving, push subscriptions, temporary

@@ -98,7 +98,8 @@ func main() {
 ## A Flow is not there
 
 - It has a partition, and the call does not name it.
-- It ended more than 7 days ago, and its retention is over.
+- It ended more than 7 days ago, and its retention is over. If [S3 archiving](archive.md)
+  is enabled on the type's policy, read it with `Client.ArchiveGet`.
 - `Create` returned an error that nobody looked at.
 
 `Create` without `ReturnRecord` returns `nil` and no error. That is success.
@@ -134,9 +135,10 @@ key-value command against `ferricstore2`, which is workflow-only
 ([The server](concepts.md#the-server)).
 
 `ERR native unsupported opcode`, `ErrFlowPushUnsupported`,
-`ErrClaimPreferenceUnsupported` and `ErrFlowCompleteAndClaimUnsupported` mean
-the feature requires native TCP or a newer `ferricstore2` release. See
-[Versions](configuration.md#versions).
+`ErrClaimPreferenceUnsupported`, `ErrClaimStatePreferenceUnsupported`,
+`ErrWorkerHeartbeatUnsupported`, `ErrFlowArchiveUnsupported`, and
+`ErrFlowCompleteAndClaimUnsupported` mean the feature requires native TCP or a
+newer `ferricstore2` release. See [Versions](configuration.md#versions).
 
 ## Messages of the server
 

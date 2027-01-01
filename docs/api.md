@@ -21,6 +21,8 @@ Where to begin:
 | jobs of one step | `QueueClient`, `Queue`, `WorkerOptions`, `QueueWorkerHandle` |
 | work of several steps | `WorkflowClient`, `Workflow`, `WorkflowContext`, `Outcome` |
 | single Flow commands | `Client.Create`, `Client.ClaimDue`, `Client.Complete` and the options of each |
+| worker pools | `Client.WorkerHeartbeat`, `Client.WorkerLeave`, `Client.ListWorkers`, `WorkerPoolOptions` |
+| S3 archiving | `Client.ArchiveStatus`, `Client.ArchiveGet`, `Client.ArchiveList`, `Client.IterArchiveList`, `Client.ArchiveRestore`, `Client.ArchiveErase` |
 | key-value data | `Client.KV`, `Client.Hash` and the other stores |
 | any other command | `Client.Command` |
 

@@ -2,40 +2,59 @@
 
 ## Unreleased
 
+## 0.24.0 - 2027-01-01
+
 - Add Preferred States support for `ferricstore2` (`v0.2.18` or newer, ADR-066):
-  `ClaimDueOptions.PreferStates`, `WorkerOptions.PreferStates`, and
-  `WorkerOptions.PreferStatesFunc`, with compact binary (`0x40` / `0xC0`) and
-  text (`PREFER_STATES`) wire encodings, local validation (1..16 unique
-  non-empty states, rejecting `"running"` and `"any"`, validating against
-  `State`/`States`, and enforcing `max(1, len(PreferPartitions)) * max(1, len(PreferStates)) <= 64`),
-  and local capability gating via `claim_state_preference`
+  `ClaimDueOptions.PreferStates` and `ClaimDueOptions.PreferWindowMS` across
+  `ClaimDue`, `ClaimJobs`, `CompleteAndClaim`, and `OpenPushSubscription`, plus
+  `WorkerOptions.PreferStates`, `WorkerOptions.PreferStatesFunc`, and
+  `WorkerOptions.PreferWindowMS`, with compact binary (`0x40` / `0xC0`) and
+  text (`PREFER_STATES`, `PREFER_WINDOW_MS`) wire encodings, local validation
+  (1..16 unique non-empty states, rejecting `"running"` and `"any"`, validating
+  against `State`/`States`, and enforcing
+  `max(1, len(PreferPartitions)) * max(1, len(PreferStates)) <= 64`), and local
+  handshake capability gating via `claim_state_preference`
   (`ErrClaimStatePreferenceUnsupported`), including mapped HTTP refusals on
   older servers.
 - Add Worker Heartbeat and opt-in Worker Pool support for `ferricstore2`
   (`v0.2.18` or newer, ADR-067): `Client.WorkerHeartbeat` (`0x0263`),
   `Client.WorkerLeave` (`0x0264`), and `Client.ListWorkers` (`0x0265`),
-  leader-routed in `TopologyNativeExecutor` and locally gated on
-  `worker_heartbeat` (`ErrWorkerHeartbeatUnsupported`), plus opt-in
-  `WorkerPoolOptions` on `WorkerOptions` (`QueueWorker` and `WorkflowWorker`)
-  and `PushSubscriptionOptions` (`FlowPushSubscription`) with periodic
-  `TTLMS / 3` heartbeats, settling-aware partition adoption, automatic slicing
-  to `min(16, 64 / max(1, len(PreferStates)))`, zero-drop subscribe-before-unsubscribe
-  push rotation (`FlowPushSubscription.UpdatePreferences`), and clean
-  `FLOW.WORKER_LEAVE` after draining held Flows.
-- Add S3 Flow Archive support for `ferricstore2` (`v0.2.18` or newer, ADR-068):
-  type-level `PolicyOptions.Archive` / `PolicyOptions.ClearArchive` and
-  `PolicySnapshot.Archive`; `Client.ArchiveStatus` (`0x0266`),
+  leader-routed in `TopologyNativeExecutor` and locally gated on handshake
+  capability `worker_heartbeat` (`ErrWorkerHeartbeatUnsupported`), plus opt-in
+  `WorkerPoolOptions` (`WorkerOptions.WorkerPool` on `QueueWorker` and
+  `WorkflowWorker`, and `PushSubscriptionOptions.WorkerPool` on
+  `FlowPushSubscription`) with periodic `TTLMS / 3` heartbeats, settling-aware
+  partition adoption, unique UTF-8-safe generated pool member names (bounded to
+  256 bytes without splitting multi-byte runes), automatic slicing to
+  `min(16, 64 / max(1, len(PreferStates)))`, and clean `FLOW.WORKER_LEAVE`
+  after draining held Flows.
+- Add zero-leak per-subscription-ID draining push preference switches
+  (`FlowPushSubscription.UpdatePreferences` and `WorkerPool` updates): opens
+  replacement subscriptions with `InitialCredits: 0` registered before swap,
+  tracks credits and in-flight grants per subscription ID, drains prior
+  subscriptions until `credits <= 0` and `inFlightGrants == 0` before
+  asynchronous `UNSUBSCRIBE` (capped at 16 concurrent draining subscriptions),
+  asynchronously transfers remaining credits onto the active subscription if
+  the server closes a draining subscription early, coalesces pool updates
+  asynchronously and retries refused or timed-out switches on subsequent
+  heartbeats without stalling the heartbeat loop, and abandons timed-out or
+  cancelled `SUBSCRIBE`/`UNSUBSCRIBE` control requests cleanly while preserving
+  the active connection and issuing a best-effort `UNSUBSCRIBE` cleanup.
+- Add Finished Flow S3 Archive support for `ferricstore2` (`v0.2.18` or newer,
+  ADR-068): type-level `PolicyOptions.Archive` / `PolicyOptions.ClearArchive`
+  and `PolicySnapshot.Archive`; `Client.ArchiveStatus` (`0x0266`),
   `Client.ArchiveGet` (`0x0267`), `Client.ArchiveList` (`0x0268`),
   `Client.IterArchiveList` / `ArchiveListIterator` (paging across empty pages
   with non-empty cursors and deduplicating `(PartitionKey, ID, Version)`),
   `Client.ArchiveRestore` (`0x0269`, classifying `ErrArchiveAlreadyExists`,
   `ErrArchiveNotFound`, `ErrArchiveLaterRunUncertain`, and `ErrArchiveBusy` via
-  `ArchiveError`), and `Client.ArchiveErase` (`0x026A`, defaulting to a 60s
-  timeout when `ctx` has no deadline); locally gated on `flow_archive`
-  (`ErrFlowArchiveUnsupported`) with leader routing for status/restore/erase
-  and any-member routing for get/list.
-- Update `scripts/ensure-ferricstore2.sh` and CI integration workflows to
-  `ferricstore2` `v0.2.18`.
+  `*ArchiveError`), and `Client.ArchiveErase` (`0x026A`, defaulting to a 60s
+  timeout when `ctx` has no deadline); locally gated on handshake capability
+  `flow_archive` (`ErrFlowArchiveUnsupported`) with leader routing for
+  status/restore/erase and any-member routing for get/list.
+- Update `scripts/ensure-ferricstore2.sh`, CI integration workflows, and
+  documentation to target `ferricstore2` `v0.2.18`, and stabilize the
+  `docs/queries.md` runnable example's `updated_at_ms` ordering.
 
 ## 0.23.0 - 2026-12-31
 

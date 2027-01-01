@@ -83,7 +83,9 @@ can finish in that time.
   it so leased Flows are never dropped or leaked. Until the previous
   subscription's remaining credits are consumed, up to that many Flows may still
   arrive under the previous preference (preferences are advisory, and draining
-  prevents leaking leased Flows).
+  prevents leaking leased Flows). If a pool preference switch is refused or
+  times out, the active subscription keeps running and the SDK retries the
+  switch on the next heartbeat.
 
 ## When it ends
 
