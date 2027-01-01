@@ -223,10 +223,12 @@ Workflow workers take the same options, and so do `ClaimDueOptions` and
 
 With `ferricstore2` `v0.2.18` or newer, claims and workers can also prefer
 specific states via `PreferStates` (or `PreferStatesFunc` on `WorkerOptions`),
-sharing `PreferWindowMS`. Up to 16 unique non-empty states are allowed
-(excluding `"running"` and `"any"`), and
-`max(1, len(PreferPartitions)) * max(1, len(PreferStates))` may be at most 64.
-When both are set, the partition decides first and the state second.
+sharing `PreferWindowMS`. `ClaimDue`, `ClaimJobs`, `CompleteAndClaim`,
+`OpenPushSubscription`, and both queue and workflow workers accept
+`PreferStates`; older servers return `ErrClaimStatePreferenceUnsupported`.
+Up to 16 unique non-empty states are allowed (excluding `"running"` and `"any"`),
+and `max(1, len(PreferPartitions)) * max(1, len(PreferStates))` may be at most
+64. When both are set, the partition decides first and the state second.
 
 Workers that share a warm set of partitions can opt into server-managed
 rendezvous partition assignment via `WorkerPool` (off by default—existing
@@ -251,8 +253,10 @@ if err != nil {
 ```
 
 On start, the worker sends an initial `FLOW.WORKER_HEARTBEAT` (failing fast
-with `ErrWorkerHeartbeatUnsupported` on older servers), refreshes every
-`TTLMS / 3`, slices assigned partitions to fit `PreferStates`, and sends
+with `ErrWorkerHeartbeatUnsupported` on older servers), generates a unique
+UTF-8-safe member name when `WorkerPoolOptions.Worker` is left empty, refreshes
+every `TTLMS / 3`, keeps its current partitions while the leader reports
+`Settling: true`, slices assigned partitions to fit `PreferStates`, and sends
 `FLOW.WORKER_LEAVE` on clean stop/drain after finishing or releasing held Flows.
 Use `Client.WorkerHeartbeat`, `Client.WorkerLeave`, and `Client.ListWorkers`
 directly when building custom loops.

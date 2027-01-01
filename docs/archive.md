@@ -61,8 +61,9 @@ if archived != nil {
 
 `Client.ArchiveList` scans pack indexes and returns a page with an opaque
 `Cursor`. Keep paging while `Cursor` is non-empty—even when a page has zero
-entries—or use `Client.IterArchiveList`, which continues across empty pages and
-deduplicates `(PartitionKey, ID, Version)` automatically:
+entries—or use `Client.IterArchiveList`, which continues across empty pages,
+deduplicates `(PartitionKey, ID, Version)` automatically, and collects any
+unreadable pack indexes reported across pages in `iter.Unreadable()`:
 
 ```go
 iter := client.IterArchiveList("invoice", ferricstore.ArchiveListOptions{

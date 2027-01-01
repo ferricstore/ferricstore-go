@@ -204,9 +204,10 @@ sent.
 
 The SDK targets **`ferricstore2`**, the Rust workflow server (`v0.2.18`). It ships
 as one binary, keeps Flows, schedules, governance, FQL queries and forks on disk,
-supports `Release`/`Drain`, [push](push.md) delivery and preferred partitions, and
-can run standalone, as a 3-node cluster, or as a [child process](embedded.md) of
-your program.
+supports `Release`/`Drain`, [push](push.md) delivery, preferred partitions and
+states, [worker pools](queues.md#preferred-states-and-worker-pools), and
+[S3 archiving](archive.md), and can run standalone, as a 3-node cluster, or as a
+[child process](embedded.md) of your program.
 
 `ferricstore2` is workflow-only: it supports all `FLOW.*` commands, `PING`,
 `ACL`, `AUTH`, `HELLO`, `FERRICSTORE.CAPABILITIES`, `SHARDS` and `CLUSTER.ROLE`.

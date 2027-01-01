@@ -60,6 +60,11 @@
 //   - Ask a person first with [Client.ApprovalRequest].
 //   - Do something outside once with [Client.EffectReserve].
 //   - Get jobs the moment they are due with [Client.OpenPushSubscription].
+//   - Share warm partitions across a pool of workers with
+//     [Client.WorkerHeartbeat] and [WorkerPoolOptions].
+//   - Archive expired Flows in S3 and read, list, restore, or erase them with
+//     [Client.ArchiveGet], [Client.IterArchiveList], [Client.ArchiveRestore],
+//     and [Client.ArchiveErase].
 //   - List, count and look back with [Client.FlowQuery] and [Client.History].
 //
 // # Two servers

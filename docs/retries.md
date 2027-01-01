@@ -182,6 +182,7 @@ details with `errors.As`:
 | `NativeError` | the server refused a command, over `ferric://` |
 | `HTTPError` | the same over `http://`, with the HTTP status |
 | `*FlowQueryError` | a [query](queries.md) was refused, with the place and a hint |
+| `*ArchiveError` | an [S3 archive](archive.md) refusal such as `ErrArchiveAlreadyExists`, `ErrArchiveNotFound`, `ErrArchiveLaterRunUncertain`, or `ErrArchiveBusy` |
 | `*StalePolicyGenerationError` | the policy changed since you read it |
 | `*PipelineError` | some commands of a pipeline were refused; it says which |
 | `*CompleteItemsError`, `*ReleaseItemsError` | some jobs of a batch were refused; it says which |
